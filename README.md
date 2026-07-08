@@ -18,20 +18,45 @@ AgentX Deep Research 是一个本地优先的深度研究工作台，基于原�
 
 ## Demo
 
-下面截图来自真实前端工作台，展示的是资料上传后的 evidence workspace。示例 workspace 使用公开 Transformer 论文资料，包含一份直接添加的摘要资料和一份上传的 Markdown 论文笔记文件；系统会把资料解析、清洗、切分为 evidence chunks，供后续研究规划、检索、报告生成和验证使用。
+下面截图来自真实前端工作台。示例 workspace 使用公开 Transformer 论文资料，包含一份直接添加的摘要资料和一份上传的 Markdown 论文笔记文件；系统会把资料解析、清洗、切分为 evidence chunks，供后续研究规划、检索、报告生成和验证使用。
 
-截图中可以看到：
+### 1. Workspace
 
-- `Upload File` 上传入口
-- 2 个可检索 source
-- 4 个已索引 chunks
-- Source lifecycle、Run Evidence、Workspace Library 的分层展示
+![Workspace list](assets/agentx-demo-01-workspaces.png)
+
+### 2. Source Lifecycle
+
+可以看到 `Upload File` 上传入口、2 个可检索 source、4 个已索引 chunks，以及 Source lifecycle、Run Evidence、Workspace Library 的分层展示。
+
+![Source lifecycle](assets/agentx-demo-02-sources.png)
+
+### 3. Retrieval Test
+
+使用真实 workspace sources 进行检索测试，展示 selected chunks、candidate chunks 和检索延迟。
+
+![Retrieval test](assets/agentx-demo-03-retrieval.png)
+
+### 4. Research Flow
+
+研究入口会读取当前 workspace 资料状态，并配置 depth、review mode、web policy、source scope 和 verifier mode。
+
+![Research flow](assets/agentx-demo-04-research-flow.png)
+
+### 5. Workspace QA
+
+QA 可以在所有 ready sources 或手动选择的 source scope 上发起 follow-up question。
+
+![Workspace QA](assets/agentx-demo-05-qa.png)
+
+### 6. Traceable History
+
+History 页面展示 source 创建和 ingestion 完成事件，保留 workspace 级研究链路。
+
+![Workspace history](assets/agentx-demo-06-history.png)
 
 ```text
 Upload sources -> Parse / clean / chunk -> Build evidence -> Research -> Report -> Verify
 ```
-
-![AgentX Deep Research demo](assets/agentx-demo.png)
 
 ## 快速启动
 
