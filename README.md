@@ -31,7 +31,7 @@ AgentX Deep Research 是一个本地优先的深度研究工作台，基于原�
 Upload sources -> Parse / clean / chunk -> Build evidence -> Research -> Report -> Verify
 ```
 
-![AgentX Deep Research demo](docs/assets/agentx-demo.png)
+![AgentX Deep Research demo](assets/agentx-demo.png)
 
 ## 快速启动
 
@@ -117,8 +117,6 @@ src/open_deep_research_app/    FastAPI 工作台后端
 frontend/                      React 工作台前端
 configs/                       source policy 和 ingestion preset
 scripts/                       本地开发和检查脚本
-tests/                         单元测试和集成测试
-docs/                          架构和设计文档
 ```
 
 重要后端模块：
@@ -138,8 +136,7 @@ verifier/      Red-Blue verification pipeline
 后端：
 
 ```bash
-uv run pytest
-uv run ruff check src tests scripts
+uv run ruff check src scripts
 uv run mypy src
 ```
 
@@ -148,7 +145,6 @@ uv run mypy src
 ```bash
 cd frontend
 npm run typecheck
-npm run test
 npm run build
 ```
 
@@ -158,8 +154,8 @@ npm run build
 
 大文件和本地运行产物应在本地生成或按需下载，不放入仓库。
 
-DeepDoc 模型权重不随源码提交。首次强解析 PDF 时，程序会尝试自动下载缺失权重；网络受限或需要手动准备时，请参考 `docs/deepdoc_model_assets.md`。
+DeepDoc 模型权重不随源码提交。首次强解析 PDF 时，程序会尝试自动下载缺失权重；网络受限时，可以按 `src/open_deep_research/vendor/deepdoc_runtime/rag/res/deepdoc/README.md` 手动放置权重。
 
 ## License 和 Attribution
 
-见 `LICENSE` 和 `docs/agentx_deepdoc_vendor_policy.md`。
+见 `LICENSE` 和 `src/open_deep_research/vendor/deepdoc_runtime/NOTICE`。
