@@ -1,0 +1,15 @@
+{
+  "configurable": {
+    "fetch_connect_timeout_seconds": 12,
+    "fetch_proxy_url": "http://127.0.0.1:7897",
+    "fetch_enable_proxy_fallback": true,
+    "provider_timeout_seconds": 120,
+    "provider_retry_attempts": 1,
+    "max_fetch_urls_per_task": 8,
+    "max_successful_docs_per_task": 5,
+    "task_fetch_budget_seconds": 180,
+    "snippet_fallback_enabled": true,
+    "bad_url_cache_enabled": true,
+    "fetch_observability_enabled": true
+  }
+}

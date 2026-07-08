@@ -1,0 +1,55 @@
+{
+  "plan_id": "invalid_duplicate_task_id",
+  "user_goal": "Test duplicate task ids.",
+  "planning_rationale": "Invalid sample with duplicate task ids.",
+  "tasks": [
+    {
+      "task_id": "T1",
+      "title": "Task one",
+      "task_type": "research",
+      "objective": "Research task one.",
+      "query": "task one query",
+      "dependencies": [],
+      "dependency_reason": "Independent task.",
+      "expected_output": {
+        "summary": "Task one output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "high"
+    },
+    {
+      "task_id": "T1",
+      "title": "Task duplicate",
+      "task_type": "research",
+      "objective": "Duplicate task.",
+      "query": "duplicate query",
+      "dependencies": [],
+      "dependency_reason": "Independent task.",
+      "expected_output": {
+        "summary": "Duplicate output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "medium"
+    },
+    {
+      "task_id": "T_SYN",
+      "title": "Synthesis",
+      "task_type": "synthesis",
+      "objective": "Aggregate outputs.",
+      "query": "aggregate outputs",
+      "dependencies": [
+        "T1"
+      ],
+      "dependency_reason": "Depends on T1.",
+      "expected_output": {
+        "summary": "Aggregate output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "high"
+    }
+  ],
+  "open_questions": []
+}

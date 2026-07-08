@@ -1,0 +1,12 @@
+{
+  "configurable": {
+    "fetch_connect_timeout_seconds": 5,
+    "provider_timeout_seconds": 30,
+    "max_fetch_urls_per_task": 3,
+    "max_successful_docs_per_task": 2,
+    "task_fetch_budget_seconds": 45,
+    "snippet_fallback_enabled": true,
+    "bad_url_cache_enabled": true,
+    "fetch_observability_enabled": true
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "audit_commit": "0f406ef (docs) + runtime execution",
+  "audit_date": "2026-06-26",
+  "database_path": "data/app.db",
+  "schema_version": "8",
+  "workspace_id": "019f02bb-1679-77c3-8ae6-6c8db5b1a00a",
+  "parent_run_id": "019f02bf-dd69-781f-8a7d-33cbfe2c195c",
+  "child_run_id": "019f02c7-e40b-757d-8107-a05542afe3f3",
+  "report_v1_id": "019f02cc-7fe8-76f8-9b5c-ab5b86f41113",
+  "report_v2_id": "019f02cc-8001-75bf-a6b3-307bff58bf31",
+  "followup_context_id": "exists (strict_report mode)",
+  "verification_run_ids": ["deterministic_lite: completed", "standard: completed"],
+  "business_data_counts": {
+    "workspaces": 1,
+    "research_input_snapshots": 4,
+    "research_runs": 4,
+    "research_attempts": 6,
+    "research_run_events": 25,
+    "research_run_artifacts": 12,
+    "research_run_relations": 1,
+    "research_snapshot_derivations": 1,
+    "report_versions": 2,
+    "report_version_sources": 3,
+    "report_version_artifacts": 2,
+    "report_followup_contexts": 1,
+    "verification_runs": 3,
+    "verification_findings": 4,
+    "conversations": 3,
+    "messages": 5
+  },
+  "checks": {
+    "real_parent_agentx": "PASS",
+    "real_child_agentx": "PASS",
+    "parent_evidence_immutable": "NOT_PROVEN",
+    "child_evidence_isolated": "PASS",
+    "coverage_improvement": "NOT_PROVEN",
+    "report_v1_root_only": "PASS",
+    "report_v2_composite": "PASS",
+    "child_evidence_used_by_v2": "NOT_PROVEN",
+    "citations_in_source_set": "NOT_PROVEN",
+    "strict_followup": "PASS",
+    "followup_cites_child_evidence": "FAIL",
+    "deterministic_verifier": "PASS",
+    "standard_verifier": "PASS",
+    "worker_execution_traceable": "PASS",
+    "api_no_duplicate_routes": "PASS",
+    "ruff_compileall": "PASS",
+    "automated_tests_pass": "PASS"
+  },
+  "bugs_fixed_during_runtime": [
+    "canonical.py: AIMessage serialization via _json_default()",
+    "verifier_lite_service.py: running status gate fix",
+    "verifier_gateway.py: standard mode alias",
+    "enums.py: VerifierMode.standard added"
+  ],
+  "remaining_gaps": [
+    "child_rerun_not_fully_automated",
+    "strict_report_followup_not_wired_to_qa_retrieval",
+    "v2_composite_coverage_and_evidence_empty",
+    "runs_not_anchored_to_workspace_document"
+  ],
+  "automated_tests": {
+    "tests_app": 377,
+    "tests_core": 56,
+    "core_regression": 184,
+    "xfail": 0
+  },
+  "final_verdict": "NOT_PROVEN"
+}

@@ -1,0 +1,140 @@
+
+*.egg-info
+*.pyc
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.bak
+
+# IDE specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Testing
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+.cache/
+
+# Logs
+*.log
+logs/
+
+# Local development
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.agentx-dev-logs/
+
+# Dependencies
+node_modules/
+
+# LangGraph specific
+.langgraph/
+
+# Temporary files
+tmp/
+temp/
+
+.langgraph_api
+
+# Runtime data
+data/*
+!data/test_data/
+!data/test_data/**
+!data/eval_cases/
+!data/eval_cases/**
+!data/agentx_ingestion_eval/
+data/agentx_ingestion_eval/*
+!data/agentx_ingestion_eval/fixtures/
+!data/agentx_ingestion_eval/fixtures/**
+!data/agentx_ingestion_eval/manifests/
+!data/agentx_ingestion_eval/manifests/**
+data/**/.DS_Store
+
+# Common AgentX runtime output locations. These remain documented explicitly so
+# generated workspaces, local app DBs, run evidence stores, screenshots, and
+# evaluation outputs do not re-enter git by accident.
+data/app.db
+data/workspaces/
+data/source-assets/
+data/evidence/
+data/reports/
+data/traces/
+data/audits/
+data/eval/
+data/eval_results/
+data/drb69_test/
+data/audit_snapshots/
+data/ui-cache/
+data/ui_smoke_*/
+data/ui_real_side_effect_smoke_*/
+data/fetch_reliability_smoke/
+
+# Source-only release hygiene: keep generated eval data, local fixtures,
+# binary documents, notebooks, and heavyweight DeepDoc model assets out of Git.
+data/eval_cases/red_blue_ablation/
+data/agentx_ingestion_eval/fixtures/
+data/agentx_ingestion_eval/manifests/
+data/test_data/cleaned_data/
+tests/expt_results/
+tests/drb_mini_eval/selected_questions.jsonl
+docs/agentx_v2_project_structure_and_flow.pdf
+docs/progress/
+docs/acceptance/
+src/legacy/*.ipynb
+src/open_deep_research/vendor/deepdoc_runtime/rag/res/deepdoc/*.onnx
+src/open_deep_research/vendor/deepdoc_runtime/rag/res/deepdoc/*.model
+
+# App/frontend/script-local runtime outputs
+frontend/data/
+frontend/test-results/
+scripts/data/
+
+# Stray run-scoped evidence stores accidentally created at repository root.
+/[0-9a-f]*-[0-9a-f]*-[0-9a-f]*-[0-9a-f]*-[0-9a-f]*/
+
+# Runtime caches produced by optional DeepDoc dependencies. The vendored
+# DeepDoc runtime lives under src/open_deep_research/vendor/deepdoc_runtime/;
+# downloaded NLTK resources should not mutate the source/vendor tree.
+src/open_deep_research/vendor/nltk_data/
+
+# Generated indexes and caches
+*.npy
+*.pkl
+*.faiss
+*.index

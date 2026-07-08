@@ -1,0 +1,12 @@
+name: code
+allowed_source_families:
+  - code
+  - official_doc
+  - company_doc
+blocked_source_families:
+  - low_quality_web
+  - content_farm
+min_source_constraint_score: 0.7
+fallback_policy:
+  allow_official_docs_if_repository_missing: true
+  record_fallback_reason: true

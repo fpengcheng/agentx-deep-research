@@ -1,0 +1,36 @@
+{
+  "configurable": {
+    "enable_dag_research_planning": false,
+    "allow_clarification": false,
+    "red_blue_enabled": false,
+    "red_blue_mode": "off",
+    "provider_retry_attempts": 3,
+    "provider_timeout_seconds": 240,
+    "min_effective_sources": 2,
+    "max_search_results": 8,
+    "max_content_length": 80000,
+    "enable_pro_summarization": false,
+    "summarization_model": "deepseek:deepseek-v4-flash",
+    "summarization_model_max_tokens": 12000,
+    "summarization_timeout_seconds": 240,
+    "research_model": "deepseek:deepseek-v4-pro",
+    "research_model_max_tokens": 16000,
+    "compression_model": "deepseek:deepseek-v4-pro",
+    "compression_model_max_tokens": 10000,
+    "enable_pro_final_writer": true,
+    "final_report_model": "deepseek:deepseek-v4-pro",
+    "final_writer_fallback_model": null,
+    "final_report_max_tokens": 24000,
+    "final_report_model_max_tokens": 24000,
+    "final_report_context_budget": 240000,
+    "max_researcher_iterations": 8,
+    "max_react_tool_calls": 14,
+    "max_concurrent_research_units": 3,
+    "max_structured_output_retries": 4,
+    "search_provider_chain": [
+      "serper",
+      "tavily",
+      "duckduckgo"
+    ]
+  }
+}

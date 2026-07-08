@@ -1,0 +1,13 @@
+name: official
+allowed_source_families:
+  - official_doc
+  - company_doc
+  - code
+blocked_source_families:
+  - low_quality_web
+  - content_farm
+  - unaffiliated_blog
+min_source_constraint_score: 0.7
+fallback_policy:
+  allow_company_doc_if_formal_standard_missing: true
+  record_fallback_reason: true

@@ -1,0 +1,23 @@
+{
+  "plan_id": "invalid_missing_synthesis",
+  "user_goal": "Test missing synthesis task.",
+  "planning_rationale": "Invalid sample without T_SYN.",
+  "tasks": [
+    {
+      "task_id": "T1",
+      "title": "Task one",
+      "task_type": "research",
+      "objective": "Research task one.",
+      "query": "task one query",
+      "dependencies": [],
+      "dependency_reason": "Independent task.",
+      "expected_output": {
+        "summary": "Task one output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "high"
+    }
+  ],
+  "open_questions": []
+}

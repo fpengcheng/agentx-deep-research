@@ -1,0 +1,14 @@
+name: web_research
+allowed_source_families:
+  - web
+  - official_doc
+  - company_doc
+  - peer_reviewed_journal
+  - academic_preprint
+blocked_source_families:
+  - low_quality_web
+  - content_farm
+min_source_constraint_score: 0.45
+fallback_policy:
+  allow_broad_web_if_primary_sources_missing: true
+  record_fallback_reason: true

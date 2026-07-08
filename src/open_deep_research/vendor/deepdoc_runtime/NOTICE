@@ -1,0 +1,14 @@
+AgentX Vendored DeepDoc Runtime
+
+This directory includes DeepDoc runtime code adapted from the RAGFlow project by
+InfiniFlow.
+
+Upstream:
+  RAGFlow
+  https://github.com/infiniflow/ragflow
+
+License:
+  Apache License, Version 2.0
+
+AgentX keeps this code locally so PDF parsing does not depend on a separate
+checkout. This notice does not modify the Apache License 2.0 terms.

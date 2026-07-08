@@ -1,0 +1,19 @@
+{
+  "configurable": {
+    "search_provider_chain": [
+      "serper",
+      "duckduckgo"
+    ],
+    "fetch_connect_timeout_seconds": 8,
+    "fetch_proxy_url": "http://127.0.0.1:7897",
+    "fetch_enable_proxy_fallback": true,
+    "provider_timeout_seconds": 90,
+    "provider_retry_attempts": 1,
+    "max_fetch_urls_per_task": 4,
+    "max_successful_docs_per_task": 3,
+    "task_fetch_budget_seconds": 90,
+    "snippet_fallback_enabled": true,
+    "bad_url_cache_enabled": true,
+    "fetch_observability_enabled": true
+  }
+}

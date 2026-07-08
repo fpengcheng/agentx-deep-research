@@ -1,0 +1,58 @@
+{
+  "plan_id": "invalid_missing_dependency",
+  "user_goal": "Test missing dependency.",
+  "planning_rationale": "Invalid sample with a missing dependency.",
+  "tasks": [
+    {
+      "task_id": "T1",
+      "title": "Task one",
+      "task_type": "research",
+      "objective": "Research task one.",
+      "query": "task one query",
+      "dependencies": [],
+      "dependency_reason": "Independent task.",
+      "expected_output": {
+        "summary": "Task one output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "high"
+    },
+    {
+      "task_id": "T2",
+      "title": "Task two",
+      "task_type": "analysis",
+      "objective": "Analyze using a missing task.",
+      "query": "analysis query",
+      "dependencies": [
+        "T404"
+      ],
+      "dependency_reason": "Invalid missing dependency.",
+      "expected_output": {
+        "summary": "Analysis output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "medium"
+    },
+    {
+      "task_id": "T_SYN",
+      "title": "Synthesis",
+      "task_type": "synthesis",
+      "objective": "Aggregate outputs.",
+      "query": "aggregate outputs",
+      "dependencies": [
+        "T1",
+        "T2"
+      ],
+      "dependency_reason": "Depends on both tasks.",
+      "expected_output": {
+        "summary": "Aggregate output.",
+        "must_include": [],
+        "output_format": "structured_research_summary"
+      },
+      "priority": "high"
+    }
+  ],
+  "open_questions": []
+}

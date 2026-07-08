@@ -1,0 +1,25 @@
+{
+  "configurable": {
+    "enable_dag_research_planning": false,
+    "red_blue_enabled": false,
+    "red_blue_mode": "off",
+    "final_report_model": "deepseek:deepseek-v4-flash",
+    "max_researcher_iterations": 3,
+    "max_react_tool_calls": 6,
+    "max_search_results": 3,
+    "max_content_length": 25000,
+    "summarization_model_max_tokens": 4096,
+    "research_model_max_tokens": 6000,
+    "compression_model_max_tokens": 4096,
+    "final_report_model_max_tokens": 6000,
+    "max_concurrent_research_units": 2,
+    "provider_retry_attempts": 2,
+    "provider_timeout_seconds": 120,
+    "max_structured_output_retries": 2,
+    "search_provider_chain": [
+      "serper",
+      "tavily",
+      "duckduckgo"
+    ]
+  }
+}

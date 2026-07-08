@@ -1,0 +1,12 @@
+name: academic
+allowed_source_families:
+  - peer_reviewed_journal
+  - academic_preprint
+  - official_doc
+blocked_source_families:
+  - low_quality_web
+  - content_farm
+min_source_constraint_score: 0.65
+fallback_policy:
+  allow_preprint_if_journal_missing: true
+  record_fallback_reason: true
