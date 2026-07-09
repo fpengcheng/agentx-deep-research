@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   Archive,
@@ -656,9 +656,11 @@ function StructuredPayloadPanel({ detail }: { detail: ChunkDetailView }) {
 function SourceChunkInspector({
   workspaceId,
   sourceId,
+  focusChunkId,
 }: {
   workspaceId: string;
   sourceId: string;
+  focusChunkId?: string;
 }) {
   const chunksQuery = useSourceChunks(workspaceId, sourceId);
   const chunks = chunksQuery.data?.chunks ?? [];
@@ -669,13 +671,17 @@ function SourceChunkInspector({
   const [flagFilter, setFlagFilter] = useState("all");
 
   useEffect(() => {
+    if (focusChunkId && chunks.some((chunk) => chunk.chunkId === focusChunkId)) {
+      setSelectedChunkId(focusChunkId);
+      return;
+    }
     if (!selectedChunkId && chunks[0]?.chunkId) {
       setSelectedChunkId(chunks[0].chunkId);
     }
     if (selectedChunkId && chunks.length > 0 && !chunks.some((chunk) => chunk.chunkId === selectedChunkId)) {
       setSelectedChunkId(chunks[0].chunkId);
     }
-  }, [chunks, selectedChunkId]);
+  }, [chunks, focusChunkId, selectedChunkId]);
 
   const kinds = useMemo(
     () => Array.from(new Set(chunks.map(chunkKindLabel))).sort(),
@@ -756,8 +762,8 @@ function SourceChunkInspector({
         </div>
       ) : null}
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="max-h-[640px] overflow-y-auto rounded-md border border-[var(--agentx-border)]">
+      <div className="mt-4 grid min-h-0 gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <div className="max-h-[640px] min-h-0 overflow-y-auto overscroll-contain rounded-md border border-[var(--agentx-border)]">
           {filteredChunks.length === 0 ? (
             <div className="px-3 py-4 text-sm text-[var(--agentx-ink-muted)]">No chunks match this filter.</div>
           ) : (
@@ -801,7 +807,7 @@ function SourceChunkInspector({
           )}
         </div>
 
-        <div className="min-w-0 rounded-md border border-[var(--agentx-border)] p-3">
+        <div className="max-h-[640px] min-w-0 overflow-y-auto overscroll-contain rounded-md border border-[var(--agentx-border)] p-3">
           {!selectedChunk ? (
             <div className="text-sm text-[var(--agentx-ink-muted)]">Select a chunk to inspect.</div>
           ) : detailQuery.isLoading ? (
@@ -865,6 +871,7 @@ function SourceChunkInspector({
 function SourceDetailDrawer({
   sourceId,
   workspaceId,
+  focusChunkId,
   onClose,
   onDelete,
   onReingest,
@@ -873,6 +880,7 @@ function SourceDetailDrawer({
 }: {
   sourceId: string;
   workspaceId: string;
+  focusChunkId?: string;
   onClose: () => void;
   onDelete: (source: SourceItem) => void;
   onReingest: (sourceId: string) => void;
@@ -1145,7 +1153,11 @@ function SourceDetailDrawer({
                 lockSource
               />
 
-              <SourceChunkInspector workspaceId={workspaceId} sourceId={sourceId} />
+              <SourceChunkInspector
+                workspaceId={workspaceId}
+                sourceId={sourceId}
+                focusChunkId={focusChunkId}
+              />
 
               <section>
                 <h3 className="text-sm font-semibold text-[var(--agentx-ink)]">Ingestion Jobs</h3>
@@ -1263,6 +1275,8 @@ function SourceDetailDrawer({
 
 export function SourcePanelPage() {
   const { workspaceId } = useParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const query = useSourceLibrary(workspaceId);
   const addUrl = useAddUrlSource(workspaceId!);
   const addText = useAddTextSource(workspaceId!);
@@ -1280,6 +1294,7 @@ export function SourcePanelPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [sourceNotice, setSourceNotice] = useState<string | null>(null);
+  const appliedSourceParamRef = useRef<string | null>(null);
   const [reingestingSourceIds, setReingestingSourceIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -1343,6 +1358,32 @@ export function SourcePanelPage() {
     () => new Map(sortedSources.map((source) => [source.workspaceSourceId, source])),
     [sortedSources],
   );
+  const requestedSourceId = searchParams.get("source");
+  const requestedChunkId = searchParams.get("chunk") || undefined;
+  const closeSourceDetail = () => {
+    if (requestedSourceId) {
+      appliedSourceParamRef.current = requestedSourceId;
+    }
+    setSelectedSourceId(null);
+    if (requestedSourceId && workspaceId) {
+      navigate(`/workspaces/${workspaceId}/sources`, { replace: true });
+    }
+  };
+
+  useEffect(() => {
+    if (!requestedSourceId) {
+      appliedSourceParamRef.current = null;
+      return;
+    }
+    if (
+      requestedSourceId !== selectedSourceId
+      && requestedSourceId !== appliedSourceParamRef.current
+      && activeSourceById.has(requestedSourceId)
+    ) {
+      appliedSourceParamRef.current = requestedSourceId;
+      setSelectedSourceId(requestedSourceId);
+    }
+  }, [activeSourceById, requestedSourceId, selectedSourceId]);
 
   if (query.isLoading) return <LoadingState label="Loading source library..." />;
   if (query.isError) return <ErrorState error={query.error} />;
@@ -1872,7 +1913,8 @@ export function SourcePanelPage() {
         <SourceDetailDrawer
           sourceId={selectedSourceId}
           workspaceId={workspaceId}
-          onClose={() => setSelectedSourceId(null)}
+          focusChunkId={requestedChunkId}
+          onClose={closeSourceDetail}
           onDelete={(source) => {
             setDeleteMessage(null);
             setDeleteTarget(source);

@@ -20,6 +20,69 @@ from open_deep_research.verifier.schemas import (
 )
 
 
+def _claim_support_set_summary(claim_support_sets: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(claim_support_sets, dict):
+        return {}
+    summary = claim_support_sets.get("summary")
+    return summary if isinstance(summary, dict) else {}
+
+
+def _index_claim_support_sets(
+    claim_support_sets: dict[str, Any] | None,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
+    by_claim_id: dict[str, list[dict[str, Any]]] = {}
+    by_chunk_id: dict[str, list[dict[str, Any]]] = {}
+    if not isinstance(claim_support_sets, dict):
+        return by_claim_id, by_chunk_id
+    raw_sets = claim_support_sets.get("support_sets")
+    if not isinstance(raw_sets, list):
+        return by_claim_id, by_chunk_id
+    for raw_set in raw_sets:
+        if not isinstance(raw_set, dict):
+            continue
+        claim_id = str(raw_set.get("claim_id") or "")
+        if claim_id:
+            by_claim_id.setdefault(claim_id, []).append(raw_set)
+        for chunk_id in raw_set.get("primary_chunk_ids") or []:
+            if chunk_id:
+                by_chunk_id.setdefault(str(chunk_id), []).append(raw_set)
+        for marker in raw_set.get("citation_markers") or []:
+            if not isinstance(marker, dict):
+                continue
+            chunk_id = marker.get("primary_chunk_id")
+            if chunk_id:
+                by_chunk_id.setdefault(str(chunk_id), []).append(raw_set)
+    return by_claim_id, by_chunk_id
+
+
+def _support_sets_for_claim(
+    *,
+    claim: AtomicClaim,
+    support_sets_by_claim_id: dict[str, list[dict[str, Any]]],
+    support_sets_by_chunk_id: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    matched: list[dict[str, Any]] = []
+    matched.extend(support_sets_by_claim_id.get(claim.claim_id, []))
+    for marker in claim.citation_markers or []:
+        marker_text = str(marker)
+        chunk_id = (
+            marker_text.removeprefix("[[cite:")
+            .removeprefix("[")
+            .removesuffix("]]")
+            .removesuffix("]")
+        )
+        matched.extend(support_sets_by_chunk_id.get(chunk_id, []))
+    seen: set[str] = set()
+    deduped: list[dict[str, Any]] = []
+    for item in matched:
+        key = str(item.get("support_set_id") or item.get("claim_id") or id(item))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+    return deduped
+
+
 def build_red_blue_audit(
     *,
     schema_version: str,
@@ -42,6 +105,7 @@ def build_red_blue_audit(
     initial_revision_actions: list[RevisionAction] | None = None,
     coverage_trace: dict[str, Any] | None = None,
     final_report_coverage_map: dict[str, Any] | None = None,
+    claim_support_sets: dict[str, Any] | None = None,
     error: str | None = None,
 ) -> dict[str, Any]:
     """Build the final audit JSON payload."""
@@ -96,6 +160,9 @@ def build_red_blue_audit(
                         "stop_reason": round_record.stop_reason,
                     }
                 )
+    support_sets_by_claim_id, support_sets_by_chunk_id = _index_claim_support_sets(
+        claim_support_sets
+    )
 
     for claim in claims:
         active_search_record = active_search_records_by_id.get(claim.claim_id)
@@ -103,9 +170,15 @@ def build_red_blue_audit(
         final_verdict = verdicts_by_id.get(claim.claim_id)
         initial_action = initial_actions_by_id.get(claim.claim_id)
         final_action = actions_by_id.get(claim.claim_id)
+        matched_support_sets = _support_sets_for_claim(
+            claim=claim,
+            support_sets_by_claim_id=support_sets_by_claim_id,
+            support_sets_by_chunk_id=support_sets_by_chunk_id,
+        )
         claim_audits.append(
             {
                 "claim": claim.model_dump(mode="json"),
+                "claim_support_sets": matched_support_sets,
                 "binding": bindings_by_id.get(claim.claim_id).model_dump(mode="json")
                 if claim.claim_id in bindings_by_id
                 else None,
@@ -213,6 +286,7 @@ def build_red_blue_audit(
         claims=claims,
         verdicts=verdicts,
     )
+    support_set_summary = _claim_support_set_summary(claim_support_sets)
     audit = {
         "schema_version": schema_version,
         "pipeline_version": pipeline_version,
@@ -240,6 +314,16 @@ def build_red_blue_audit(
             else 0.0,
             "section_unsupported_density": section_unsupported_density,
             "coverage_aware": bool(final_report_coverage_map),
+            "claim_support_set_aware": bool(support_set_summary.get("support_set_count")),
+            "claim_support_set_count": support_set_summary.get("support_set_count", 0),
+            "claim_support_set_primary_evidence_count": support_set_summary.get(
+                "primary_evidence_count",
+                0,
+            ),
+            "claim_support_set_supporting_evidence_count": support_set_summary.get(
+                "supporting_evidence_count",
+                0,
+            ),
             "coverage_items_reviewed": len(coverage_verdicts),
             "revision_action_counts": dict(action_counts),
             "latency_seconds": round(latency_seconds, 3),
@@ -286,6 +370,7 @@ def build_red_blue_audit(
         "after_report_path": after_report_path,
         "coverage_trace": coverage_trace,
         "final_report_coverage_map": final_report_coverage_map,
+        "claim_support_sets": claim_support_sets,
         "coverage_verdicts": coverage_verdicts,
         "section_unsupported_density": section_unsupported_density,
         "claim_audits": claim_audits,

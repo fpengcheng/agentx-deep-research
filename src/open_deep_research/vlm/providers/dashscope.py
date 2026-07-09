@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import os
 from dataclasses import dataclass
 
@@ -89,6 +90,12 @@ class DashScopeVisionProvider:
                 with open(stripped, "rb") as handle:
                     image = handle.read()
             else:
-                return f"data:{mime_type};base64,{stripped}"
+                try:
+                    image = base64.b64decode(stripped, validate=True)
+                except (binascii.Error, ValueError):
+                    raise ValueError(
+                        "Image input must be bytes, an existing file path, an http(s) URL, "
+                        "a data URL, or valid base64."
+                    ) from None
         encoded = base64.b64encode(image).decode("utf-8")
         return f"data:{mime_type};base64,{encoded}"

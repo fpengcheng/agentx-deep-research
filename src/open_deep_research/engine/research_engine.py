@@ -72,9 +72,12 @@ from open_deep_research.synthesis import (
     write_synthesis_trace,
 )
 from open_deep_research.writer import (
+    build_claim_evidence_outline,
+    build_claim_support_sets,
     build_coverage_aware_writer_inputs,
     build_writer_argument_input,
     render_coverage_aware_findings,
+    write_claim_support_sets,
     write_final_report_coverage_map,
     write_writer_trace,
 )
@@ -296,7 +299,18 @@ class AgentXResearchEngine:
         if coverage_plan is not None:
             dag_plan.coverage_plan_id = coverage_plan.plan_id
             dag_plan = attach_coverage_to_dag_plan(dag_plan, coverage_plan)
+        builder = DAGBuilder(
+            max_tasks=self.configurable.max_dag_tasks,
+            max_retries=self.configurable.max_task_retries,
+        )
+        dag_plan, budget_issues = builder.fit_to_budget(
+            dag_plan,
+            coverage_plan=coverage_plan,
+        )
+        self.dag_issues.extend(budget_issues)
         self.trace_logger.write_plan(dag_plan.model_dump(mode="json"))
+        if budget_issues:
+            self.trace_logger.write_issues(self.dag_issues)
         return dag_plan
 
     async def _execute_dag(self, dag_plan, coverage_plan: CoveragePlan | None):
@@ -628,6 +642,35 @@ class AgentXResearchEngine:
             coverage_map,
             str(self.trace_dir / "final_report_coverage_map.json"),
         )
+        claim_outline = build_claim_evidence_outline(
+            coverage_map=coverage_map,
+            evidence_rows=aggregated_results["evidence_rows"],
+            run_id=str(
+                (self.config or {}).get("configurable", {}).get("thread_id")
+                or (self.config or {}).get("configurable", {}).get("run_id")
+                or getattr(coverage_trace, "plan_id", None)
+                or (
+                    coverage_trace.get("plan_id")
+                    if isinstance(coverage_trace, dict)
+                    else None
+                )
+                or "engine_run"
+            ),
+        )
+        claim_support_sets = build_claim_support_sets(
+            coverage_map=coverage_map,
+            evidence_rows=aggregated_results["evidence_rows"],
+            claim_outline=claim_outline,
+            run_id=claim_outline.run_id,
+        )
+        payloads["claim_support_sets"] = claim_support_sets.to_dict()
+        write_claim_support_sets(
+            claim_support_sets,
+            self.trace_dir / "claim_support_sets.json",
+        )
+        writer_trace["claim_support_set_summary"] = payloads[
+            "claim_support_sets"
+        ].get("summary")
         write_writer_trace(writer_trace, str(self.trace_dir / "writer_trace.json"))
         payloads["coverage_aware_findings"] = render_coverage_aware_findings(
             synthesis_findings=payloads["synthesis_findings"],

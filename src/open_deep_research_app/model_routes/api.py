@@ -91,6 +91,69 @@ def _load_artifact_json_payload(artifact) -> dict[str, Any]:
     return {}
 
 
+def _config_value(config: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        value = config.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _resolved_model_matrix_from_config(config: dict[str, Any]) -> dict[str, Any]:
+    model_matrix = config.get("model_matrix")
+    if isinstance(model_matrix, dict):
+        try:
+            _compact, resolved = resolve_model_matrix(
+                WorkspaceModelMatrix.model_validate(model_matrix)
+            )
+            return resolved
+        except Exception:
+            pass
+
+    base_model = str(
+        _config_value(
+            config,
+            "base_model",
+            "final_report_model",
+            "summarization_model",
+        )
+        or DEFAULT_BASE_MODEL
+    )
+    try:
+        _compact, resolved = resolve_model_matrix(
+            WorkspaceModelMatrix(base_model=base_model)
+        )
+        return resolved
+    except Exception:
+        return {}
+
+
+def _resolved_model_matrix_from_manifest(payload: dict[str, Any]) -> dict[str, Any]:
+    resolved = payload.get("resolved_model_matrix")
+    if isinstance(resolved, dict):
+        return resolved
+
+    canonical = payload.get("canonical_effective_config")
+    if isinstance(canonical, dict):
+        resolved = canonical.get("resolved_model_matrix")
+        if isinstance(resolved, dict):
+            return resolved
+        inferred = _resolved_model_matrix_from_config(canonical)
+        if inferred:
+            return inferred
+
+    snapshot = payload.get("config_snapshot")
+    if isinstance(snapshot, dict):
+        resolved = snapshot.get("resolved_model_matrix")
+        if isinstance(resolved, dict):
+            return resolved
+        inferred = _resolved_model_matrix_from_config(snapshot)
+        if inferred:
+            return inferred
+
+    return {}
+
+
 def _resolved_model_matrix_from_run(run_id: str) -> dict[str, Any]:
     run = ResearchRunRepository().get(run_id)
     if run is None:
@@ -104,22 +167,17 @@ def _resolved_model_matrix_from_run(run_id: str) -> dict[str, Any]:
     ]
     for artifact in run_manifests:
         payload = _load_artifact_json_payload(artifact)
-        resolved = payload.get("resolved_model_matrix")
-        if isinstance(resolved, dict):
+        resolved = _resolved_model_matrix_from_manifest(payload)
+        if resolved:
             return resolved
-        canonical = payload.get("canonical_effective_config")
-        if isinstance(canonical, dict) and isinstance(
-            canonical.get("resolved_model_matrix"), dict
-        ):
-            return canonical["resolved_model_matrix"]
 
     for artifact in artifacts:
         payload = _load_artifact_json_payload(artifact)
-        resolved = payload.get("resolved_model_matrix")
-        if isinstance(resolved, dict):
+        resolved = _resolved_model_matrix_from_manifest(payload)
+        if resolved:
             return resolved
 
-    return {}
+    return _resolved_model_matrix_from_config({})
 
 
 @router.get("/model-routes/run/{run_id}")

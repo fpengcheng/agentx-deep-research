@@ -2893,8 +2893,18 @@ export interface components {
             citation_key: string;
             /** Marker */
             marker?: string | null;
+            /** Claim Ids */
+            claim_ids?: string[];
+            /** Support Set Ids */
+            support_set_ids?: string[];
             /** Chunk Ids */
             chunk_ids?: string[];
+            /** Supporting Chunk Ids */
+            supporting_chunk_ids?: string[];
+            /** Context Chunk Ids */
+            context_chunk_ids?: string[];
+            /** Structured Chunk Ids */
+            structured_chunk_ids?: string[];
             /** Document Ids */
             document_ids?: string[];
             /**
@@ -2915,6 +2925,12 @@ export interface components {
             claim_id: string;
             /** Claim Text */
             claim_text: string;
+            /** Support Set Id */
+            support_set_id?: string | null;
+            /** Claim Type */
+            claim_type?: string | null;
+            /** Support Status */
+            support_status?: string | null;
             /** Action */
             action?: string | null;
             /** Risk Level */
@@ -2927,6 +2943,16 @@ export interface components {
             evidence_ids?: string[];
             /** Chunk Ids */
             chunk_ids?: string[];
+            /** Primary Chunk Ids */
+            primary_chunk_ids?: string[];
+            /** Supporting Chunk Ids */
+            supporting_chunk_ids?: string[];
+            /** Context Chunk Ids */
+            context_chunk_ids?: string[];
+            /** Structured Chunk Ids */
+            structured_chunk_ids?: string[];
+            /** Contradicting Chunk Ids */
+            contradicting_chunk_ids?: string[];
             /** Citation Markers */
             citation_markers?: string[];
             /**

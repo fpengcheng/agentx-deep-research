@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 
 from open_deep_research.coverage.schemas import CoveragePlan, CoveragePriority
-from open_deep_research.dag.task_schema import DAGPlan, ResearchTask
+from open_deep_research.dag.task_schema import DAGPlan, DAGTaskPlan, ResearchTask
 from open_deep_research.retrieval.schemas import (
     SourceFamily,
     normalize_source_family_labels,
@@ -114,6 +114,151 @@ class DAGBuilder:
             self._validate_coverage_bindings(dag_plan, coverage_plan)
 
         self._validate_acyclic(tasks)
+
+    def fit_to_budget(
+        self,
+        dag_plan: DAGPlan,
+        coverage_plan: CoveragePlan | None = None,
+    ) -> tuple[DAGPlan, list[dict[str, object]]]:
+        """Trim over-budget planner output before strict validation.
+
+        LLM planners occasionally emit one low-priority task too many. The
+        runtime should preserve high-priority coverage and produce a valid DAG
+        instead of failing the whole run before retrieval starts.
+        """
+
+        if len(dag_plan.tasks) <= self.max_tasks:
+            return dag_plan, []
+
+        task_map = {task.task_id: task for task in dag_plan.tasks}
+        synthesis_tasks = [
+            task for task in dag_plan.tasks if task.task_type.value == "synthesis"
+        ]
+        non_synthesis_tasks = [
+            task for task in dag_plan.tasks if task.task_type.value != "synthesis"
+        ]
+        if not synthesis_tasks or self.max_tasks <= len(synthesis_tasks):
+            return dag_plan, []
+
+        high_priority_coverage_ids = self._high_priority_coverage_ids(coverage_plan)
+        task_order = {task.task_id: index for index, task in enumerate(dag_plan.tasks)}
+        non_synthesis_budget = self.max_tasks - len(synthesis_tasks)
+        selected_ids: set[str] = set()
+        selected_order: list[str] = []
+
+        def add_task_with_dependencies(task: DAGTaskPlan) -> bool:
+            dependency_ids = [
+                dependency_id
+                for dependency_id in task.dependencies
+                if dependency_id in task_map
+                and task_map[dependency_id].task_type.value != "synthesis"
+                and dependency_id not in selected_ids
+            ]
+            needed_ids = [*dependency_ids, task.task_id]
+            needed_ids = [
+                task_id for task_id in needed_ids if task_id not in selected_ids
+            ]
+            if len(selected_ids) + len(needed_ids) > non_synthesis_budget:
+                return False
+            for task_id in needed_ids:
+                selected_ids.add(task_id)
+                selected_order.append(task_id)
+            return True
+
+        for task in sorted(
+            non_synthesis_tasks,
+            key=lambda task: self._budget_priority(
+                task,
+                high_priority_coverage_ids=high_priority_coverage_ids,
+                original_index=task_order[task.task_id],
+            ),
+        ):
+            if len(selected_ids) >= non_synthesis_budget:
+                break
+            add_task_with_dependencies(task)
+
+        if not selected_ids and non_synthesis_tasks:
+            selected_ids.add(non_synthesis_tasks[0].task_id)
+            selected_order.append(non_synthesis_tasks[0].task_id)
+
+        kept_ids = selected_ids | {task.task_id for task in synthesis_tasks}
+        dropped_ids = [
+            task.task_id for task in non_synthesis_tasks if task.task_id not in selected_ids
+        ]
+        fitted_tasks = [
+            self._copy_task_with_filtered_dependencies(
+                task,
+                kept_dependency_ids=selected_ids,
+                fallback_dependency_ids=selected_order,
+            )
+            for task in dag_plan.tasks
+            if task.task_id in kept_ids
+        ]
+        fitted_plan = dag_plan.model_copy(
+            update={
+                "tasks": fitted_tasks,
+                "planning_rationale": (
+                    f"{dag_plan.planning_rationale} Budget-normalized from "
+                    f"{len(dag_plan.tasks)} to {len(fitted_tasks)} tasks."
+                ),
+            },
+            deep=True,
+        )
+        issue = {
+            "type": "dag_budget_normalized",
+            "message": (
+                f"DAG plan contained {len(dag_plan.tasks)} tasks; trimmed to "
+                f"max_dag_tasks={self.max_tasks} before execution."
+            ),
+            "dropped_task_ids": dropped_ids,
+            "kept_task_ids": [task.task_id for task in fitted_tasks],
+        }
+        return fitted_plan, [issue]
+
+    @staticmethod
+    def _high_priority_coverage_ids(
+        coverage_plan: CoveragePlan | None,
+    ) -> set[str]:
+        if coverage_plan is None:
+            return set()
+        return {
+            item.coverage_id
+            for item in coverage_plan.coverage_items
+            if item.priority == CoveragePriority.HIGH
+        }
+
+    @staticmethod
+    def _budget_priority(
+        task: DAGTaskPlan,
+        *,
+        high_priority_coverage_ids: set[str],
+        original_index: int,
+    ) -> tuple[int, int, int]:
+        priority_rank = {"high": 0, "medium": 1, "low": 2}.get(
+            task.priority.value,
+            1,
+        )
+        covers_high_priority = bool(
+            set(task.coverage_ids) & high_priority_coverage_ids
+        )
+        high_rank = 0 if covers_high_priority or task.priority.value == "high" else 1
+        return high_rank, priority_rank, original_index
+
+    @staticmethod
+    def _copy_task_with_filtered_dependencies(
+        task: DAGTaskPlan,
+        *,
+        kept_dependency_ids: set[str],
+        fallback_dependency_ids: list[str],
+    ) -> DAGTaskPlan:
+        dependencies = [
+            dependency_id
+            for dependency_id in task.dependencies
+            if dependency_id in kept_dependency_ids
+        ]
+        if task.task_type.value == "synthesis" and not dependencies:
+            dependencies = list(fallback_dependency_ids)
+        return task.model_copy(update={"dependencies": dependencies}, deep=True)
 
     def _validate_coverage_bindings(
         self,

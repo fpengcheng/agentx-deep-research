@@ -24,6 +24,7 @@ class SourceGateRejectReason(StrEnum):
     SOURCE_FAMILY_NOT_ALLOWED = "source_family_not_allowed"
     MISSING_DOCUMENT = "missing_document"
     MISSING_METADATA = "missing_metadata"
+    NOT_CLAIM_BINDABLE = "not_claim_bindable"
 
 
 @dataclass
@@ -212,6 +213,16 @@ def explain_evidence_row_writer_eligibility(
             low_content=False,
             source_constraint_violation=False,
             metadata={"evidence_id": row.get("id"), "metadata_present": False},
+        )
+    if metadata.get("claim_bindable") is False or metadata.get("citation_safe") is False:
+        return SourceGateDecision(
+            eligible=False,
+            reason=SourceGateRejectReason.NOT_CLAIM_BINDABLE.value,
+            source_family=metadata.get("source_family"),
+            source_constraint_score=metadata.get("source_constraint_score"),
+            low_content=bool(metadata.get("low_content")),
+            source_constraint_violation=False,
+            metadata={"evidence_id": row.get("id"), "metadata_present": True},
         )
     if metadata.get("source_constraint_violation"):
         return SourceGateDecision(

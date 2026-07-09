@@ -138,3 +138,6 @@ src/open_deep_research/vendor/nltk_data/
 *.pkl
 *.faiss
 *.index
+
+# Obsolete local README screenshots kept outside the first GitHub release.
+assets/agentx-demo-*.png

@@ -68,11 +68,11 @@ function CitationInspector({
       <div className="flex flex-wrap gap-2">
       {citations.slice(0, 32).map((citation, index) => {
         const citationKey = String(
-          citation.global_evidence_ref
-          ?? citation.citation_key
+          citation.citation_key
           ?? citation.citationKey
           ?? citation.key
           ?? citation.marker
+          ?? citation.global_evidence_ref
           ?? index + 1,
         );
         return (

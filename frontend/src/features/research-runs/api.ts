@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/shared/api/client";
+import { apiBaseUrl } from "@/shared/api/client";
 import { raiseApiError } from "@/shared/api/errors";
 import { isRunningStatus } from "@/shared/status/polling";
 import { mapChunkDetail, mapRunChunks } from "@/features/sources/mappers";
@@ -10,6 +11,25 @@ function notReadyError(error: unknown) {
     unavailable: true,
     message: typeof detail === "string" ? detail : "Unavailable",
   };
+}
+
+async function apiFetch<T>(path: string): Promise<T> {
+  const response = await fetch(`${apiBaseUrl}${path}`);
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const body = await response.json();
+      detail = body?.error?.message || body?.detail || JSON.stringify(body);
+    } catch {
+      // keep status text
+    }
+    throw new Error(detail);
+  }
+  return response.json() as Promise<T>;
+}
+
+function runPath(workspaceId: string, runId: string, suffix: string) {
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/ui/research-runs/${encodeURIComponent(runId)}${suffix}`;
 }
 
 export function useResearchRuns(workspaceId: string | undefined) {
@@ -57,18 +77,208 @@ export function useResearchRunDetail(workspaceId: string | undefined, runId: str
   });
 }
 
-export function useResearchRunChunks(workspaceId: string | undefined, runId: string | undefined) {
+export function useResearchRunOverview(workspaceId: string | undefined, runId: string | undefined) {
   return useQuery({
     queryKey: workspaceId && runId
-      ? ["workspace", workspaceId, "ui", "research-run", runId, "chunks"]
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "overview"]
+      : ["rr", "overview", "missing"],
+    enabled: Boolean(workspaceId && runId),
+    refetchInterval: (query) => {
+      const data = query.state.data as Record<string, unknown> | undefined;
+      const run = (data?.run ?? {}) as Record<string, unknown>;
+      return isRunningStatus(run.status as string) ? 2000 : false;
+    },
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      runPath(workspaceId!, runId!, "/overview"),
+    ),
+  });
+}
+
+export function useResearchRunCoverage(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "coverage"]
+      : ["rr", "coverage", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      runPath(workspaceId!, runId!, "/coverage"),
+    ),
+  });
+}
+
+export function useResearchRunTasks(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "tasks"]
+      : ["rr", "tasks", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      runPath(workspaceId!, runId!, "/tasks"),
+    ),
+  });
+}
+
+export function useResearchRunSources(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+  limit = 50,
+  offset = 0,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "sources", limit, offset]
+      : ["rr", "sources", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      `${runPath(workspaceId!, runId!, "/sources")}?limit=${limit}&offset=${offset}`,
+    ),
+  });
+}
+
+export function useResearchRunDiscovery(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+  limit = 50,
+  offset = 0,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "discovery", limit, offset]
+      : ["rr", "discovery", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      `${runPath(workspaceId!, runId!, "/discovery")}?limit=${limit}&offset=${offset}`,
+    ),
+  });
+}
+
+export function useResearchRunSourceLifecycle(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+  limit = 100,
+  offset = 0,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "source-lifecycle", limit, offset]
+      : ["rr", "source-lifecycle", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      `${runPath(workspaceId!, runId!, "/source-lifecycle")}?limit=${limit}&offset=${offset}`,
+    ),
+  });
+}
+
+export function useResearchRunEvidenceMap(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+  includeGraph = true,
+) {
+  const mode = includeGraph ? "full" : "summary";
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "evidence-map-graph", mode]
+      : ["rr", "evidence-map", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      `${runPath(workspaceId!, runId!, "/evidence-map/graph")}?mode=${mode}`,
+    ),
+  });
+}
+
+export function useResearchRunEvidenceMapSummary(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "evidence-map-summary"]
+      : ["rr", "evidence-map-summary", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      runPath(workspaceId!, runId!, "/evidence-map/summary"),
+    ),
+  });
+}
+
+export function useResearchRunAudit(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "audit"]
+      : ["rr", "audit", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      runPath(workspaceId!, runId!, "/audit"),
+    ),
+  });
+}
+
+export function useResearchRunEvents(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+  limit = 100,
+  offset = 0,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "events", limit, offset]
+      : ["rr", "events", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      `${runPath(workspaceId!, runId!, "/events")}?limit=${limit}&offset=${offset}`,
+    ),
+  });
+}
+
+export function useResearchRunArtifacts(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "artifacts"]
+      : ["rr", "artifacts", "missing"],
+    enabled: Boolean(workspaceId && runId && enabled),
+    queryFn: () => apiFetch<Record<string, unknown>>(
+      runPath(workspaceId!, runId!, "/artifacts"),
+    ),
+  });
+}
+
+export function useResearchRunChunks(
+  workspaceId: string | undefined,
+  runId: string | undefined,
+  limit = 50,
+  offset = 0,
+) {
+  return useQuery({
+    queryKey: workspaceId && runId
+      ? ["workspace", workspaceId, "ui", "research-run", runId, "chunks", limit, offset]
       : ["rr", "chunks", "missing"],
     enabled: Boolean(workspaceId && runId),
     queryFn: async () => {
-      const { data, error } = await apiClient.GET(
-        "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/chunks",
-        { params: { path: { workspace_id: workspaceId!, run_id: runId! } } },
+      const data = await apiFetch<unknown>(
+        `${runPath(workspaceId!, runId!, "/chunks")}?limit=${limit}&offset=${offset}`,
       );
-      if (error) raiseApiError(error);
       return mapRunChunks(data);
     },
   });

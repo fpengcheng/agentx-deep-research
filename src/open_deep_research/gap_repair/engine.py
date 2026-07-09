@@ -21,6 +21,12 @@ from open_deep_research.retrieval import RetrievalBroker, RetrievalRequest
 from open_deep_research.retrieval.schemas import RetrievalTrace
 
 
+def _run_id_from_config(config: dict[str, Any], fallback: str = "default") -> str:
+    config_dict = config.get("configurable", {}) or {}
+    run_id = str(config_dict.get("thread_id") or config_dict.get("run_id") or "").strip()
+    return run_id or fallback
+
+
 def build_gap_repair_tasks(
     *,
     coverage_trace: CoverageTrace,
@@ -80,6 +86,7 @@ async def run_gap_repair(
     )
     store = EvidenceStore(configurable.evidence_store_path)
     records: list[GapRepairRecord] = []
+    run_id = _run_id_from_config(config)
 
     for repair_task in repair_tasks:
         new_evidence_ids: list[int] = []
@@ -92,7 +99,7 @@ async def run_gap_repair(
             query = repair_task.follow_up_queries[0]
             if retrieval_gateway is not None:
                 gateway_results = await retrieval_gateway.retrieve(
-                    run_id=str(config.get("configurable", {}).get("thread_id", "")),
+                    run_id=run_id,
                     attempt_id="",
                     task_id=repair_task.repair_id,
                     query=query,
@@ -138,7 +145,7 @@ async def run_gap_repair(
                 broker = RetrievalBroker(configurable=configurable, config=config)
                 broker_result = await broker.retrieve(
                     RetrievalRequest(
-                        run_id=str(config.get("configurable", {}).get("thread_id", "")),
+                        run_id=run_id,
                         task_id=repair_task.repair_id,
                         coverage_ids=[repair_task.coverage_id],
                         task_type="gap_repair",

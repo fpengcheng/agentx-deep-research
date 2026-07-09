@@ -201,6 +201,7 @@ class TextSourceIngestor:
                 "ingestion_job_id": job["ingestion_job_id"],
                 "parser_version": job["parser_version"],
                 "chunker_version": job["chunker_version"],
+                "raw_content_is_fulltext": True,
             },
         )
         ingestion = pipeline.ingest_candidate(

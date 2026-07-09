@@ -48,6 +48,10 @@ class VerifierGateway:
         evidence_entries: list[dict[str, Any]],
     ) -> VerifierLiteResult:
         mode = verification_run.verifier_mode
+        if not evidence_entries:
+            evidence_entries = self._load_report_evidence_entries(
+                verification_run.report_version_id
+            )
 
         if mode in {VerifierMode.existing_audit, VerifierMode.standard}:
             return self._run_existing_audit(verification_run)
@@ -68,6 +72,24 @@ class VerifierGateway:
             status=VerificationRunStatus.failed,
             findings=[],
         )
+
+    def _load_report_evidence_entries(self, report_version_id: str) -> list[dict[str, Any]]:
+        with get_connection(self._db_path) as conn:
+            row = conn.execute(
+                """SELECT content_json, content_text FROM report_version_artifacts
+                   WHERE report_version_id = ? AND artifact_type = 'evidence_index'
+                   ORDER BY created_at DESC LIMIT 1""",
+                (report_version_id,),
+            ).fetchone()
+        if row is None:
+            return []
+        content = row["content_json"] or row["content_text"] or ""
+        try:
+            payload = json.loads(content) if content else {}
+        except (json.JSONDecodeError, TypeError):
+            return []
+        entries = payload.get("entries") if isinstance(payload, dict) else []
+        return [item for item in entries or [] if isinstance(item, dict)]
 
     def _run_existing_audit(
         self, verification_run: VerificationRun

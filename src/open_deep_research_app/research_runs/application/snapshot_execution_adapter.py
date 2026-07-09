@@ -54,6 +54,7 @@ class SnapshotAgentXExecutionAdapter:
 
         configurable_dict: dict[str, Any] = {
             "run_id": execution_input.research_run_id,
+            "thread_id": execution_input.research_run_id,
             "attempt_id": execution_input.attempt_id,
             "enable_dag_research_planning": True,
             "enable_coverage_planner": False,
@@ -76,6 +77,9 @@ class SnapshotAgentXExecutionAdapter:
             if isinstance(settings_config, dict):
                 merged = settings_config.get("configurable", {})
                 configurable_dict.update(merged)
+        configurable_dict["run_id"] = execution_input.research_run_id
+        configurable_dict["thread_id"] = execution_input.research_run_id
+        configurable_dict["attempt_id"] = execution_input.attempt_id
 
         config = RunnableConfig(configurable=configurable_dict)
         configurable = Configuration.from_runnable_config(config)

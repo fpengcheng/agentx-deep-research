@@ -125,57 +125,228 @@ class EvidenceResolverService:
         if attempt is None or not attempt.evidence_store_path:
             return self._unresolved(target, "EVIDENCE_NOT_FOUND")
 
+        ev_conn: sqlite3.Connection | None = None
         try:
             ev_conn = sqlite3.connect(attempt.evidence_store_path)
             ev_conn.row_factory = sqlite3.Row
-            ev_row = ev_conn.execute(
-                "SELECT * FROM evidence WHERE id = ?", (int(evidence_id),)
-            ).fetchone()
-        except Exception:
+            ev_row = None
+            if evidence_id.isdigit():
+                ev_row = ev_conn.execute(
+                    "SELECT * FROM evidence WHERE id = ?", (int(evidence_id),)
+                ).fetchone()
+            else:
+                ev_row = self._evidence_row_for_chunk_id(ev_conn, evidence_id)
+                if ev_row is None:
+                    chunk_view = self._resolve_chunk_from_run_store(
+                        target=target,
+                        run_id=run_id,
+                        attempt_id=attempt_id,
+                        ref=ref,
+                        ev_conn=ev_conn,
+                        chunk_id=evidence_id,
+                    )
+                    if chunk_view is not None:
+                        return chunk_view
+        except sqlite3.Error:
             return self._unresolved(target, "EVIDENCE_DB_ERROR")
 
         if ev_row is None:
-            ev_conn.close()
+            if ev_conn is not None:
+                ev_conn.close()
             return self._unresolved(target, "EVIDENCE_NOT_FOUND")
 
-        chunk_id = (
-            str(_row_value(ev_row, "chunk_id"))
-            if _row_value(ev_row, "chunk_id")
-            else None
-        )
         metadata = self._extract_metadata(ev_row)
-        if chunk_id:
+        metadata.setdefault("research_run_id", run_id)
+        if attempt_id:
+            metadata.setdefault("attempt_id", attempt_id)
+        citation_anchor = metadata.get("citation_anchor")
+        if not isinstance(citation_anchor, dict):
+            citation_anchor = {}
+        chunk_id = (
+            str(
+                _row_value(ev_row, "chunk_id")
+                or metadata.get("chunk_id")
+                or metadata.get("citation_chunk_id")
+                or citation_anchor.get("chunk_id")
+                or ""
+            ).strip()
+            or None
+        )
+        if chunk_id and ev_conn is not None:
             metadata.update(self._chunk_document_metadata(ev_conn, chunk_id))
-        ev_conn.close()
+        if ev_conn is not None:
+            ev_conn.close()
         document_id = (
             str(metadata.get("document_id"))
             if metadata.get("document_id")
             else None
         )
+        title = str(_row_value(ev_row, "title") or "").strip()
+        source_url = str(_row_value(ev_row, "source_url") or "").strip()
+        provider = _row_value(ev_row, "search_provider")
+        source_family = str(metadata.get("source_family") or "").strip()
+        source_refs = []
+        if source_url or title:
+            source_refs.append(
+                {
+                    "url": source_url,
+                    "title": title,
+                    "source_type": source_family or provider,
+                    "provider": provider,
+                    "query": _row_value(ev_row, "query"),
+                    "task_id": _row_value(ev_row, "task_id"),
+                }
+            )
 
         return EvidenceResolveView(
             target=target,
             resolved=True,
             evidence_id=str(_row_value(ev_row, "id")),
+            source_title=title or None,
             chunk_id=chunk_id,
             chunk_ids=[chunk_id] if chunk_id else [],
             document_id=document_id,
             document_ids=[document_id] if document_id else [],
+            source_refs=source_refs,
             text=str(
                 _row_value(ev_row, "chunk_text")
                 or _row_value(ev_row, "summary")
                 or ""
             )[:500],
-            provider=_row_value(ev_row, "search_provider"),
+            score=_row_value(ev_row, "score"),
+            provider=provider,
             is_external_source=(
                 bool(_row_value(ev_row, "is_external_source"))
                 if _row_value(ev_row, "is_external_source") is not None
                 else None
             ),
-            source_type=_row_value(ev_row, "search_provider"),
+            source_type=source_family or str(provider or "") or None,
             global_evidence_ref=ref,
             trace_status="chunk_bound" if chunk_id else "source_level_only",
             metadata=metadata,
+        )
+
+    @staticmethod
+    def _evidence_row_for_chunk_id(
+        ev_conn: sqlite3.Connection, chunk_id: str
+    ) -> sqlite3.Row | None:
+        try:
+            row = ev_conn.execute(
+                """
+                SELECT *
+                FROM evidence
+                WHERE json_extract(metadata, '$.chunk_id') = ?
+                   OR json_extract(metadata, '$.citation_anchor.chunk_id') = ?
+                ORDER BY selected_for_writer DESC, id ASC
+                LIMIT 1
+                """,
+                (chunk_id, chunk_id),
+            ).fetchone()
+            if row is not None:
+                return row
+        except sqlite3.Error:
+            pass
+        escaped = chunk_id.replace("%", "\\%").replace("_", "\\_")
+        try:
+            return ev_conn.execute(
+                """
+                SELECT *
+                FROM evidence
+                WHERE metadata LIKE ? ESCAPE '\\'
+                ORDER BY selected_for_writer DESC, id ASC
+                LIMIT 1
+                """,
+                (f'%"{escaped}"%',),
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+
+    def _resolve_chunk_from_run_store(
+        self,
+        *,
+        target: EvidenceResolveTarget,
+        run_id: str,
+        attempt_id: str | None,
+        ref: str,
+        ev_conn: sqlite3.Connection,
+        chunk_id: str,
+    ) -> EvidenceResolveView | None:
+        try:
+            chunk_row = ev_conn.execute(
+                "SELECT * FROM evidence_chunks WHERE chunk_id = ?",
+                (chunk_id,),
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        if chunk_row is None:
+            return None
+
+        document_id = str(_row_value(chunk_row, "document_id") or "").strip()
+        document_row = None
+        if document_id:
+            try:
+                document_row = ev_conn.execute(
+                    "SELECT * FROM documents WHERE document_id = ?",
+                    (document_id,),
+                ).fetchone()
+            except sqlite3.Error:
+                document_row = None
+        chunk_metadata = _json_load(_row_value(chunk_row, "metadata_json"), {})
+        document_metadata = (
+            _json_load(_row_value(document_row, "metadata_json"), {})
+            if document_row
+            else {}
+        )
+        title = (
+            str(_row_value(document_row, "title"))
+            if document_row and _row_value(document_row, "title")
+            else None
+        )
+        source_url = (
+            str(
+                _row_value(document_row, "canonical_url")
+                or _row_value(document_row, "original_url")
+                or ""
+            ).strip()
+            if document_row
+            else ""
+        )
+        source_family = (
+            str(_row_value(document_row, "source_family"))
+            if document_row and _row_value(document_row, "source_family")
+            else None
+        )
+        source_refs = []
+        if title or source_url or document_id:
+            source_refs.append(
+                {
+                    "url": source_url,
+                    "title": title,
+                    "source_type": source_family,
+                    "source_family": source_family,
+                    "document_id": document_id,
+                }
+            )
+        return EvidenceResolveView(
+            target=target,
+            resolved=True,
+            chunk_id=chunk_id,
+            chunk_ids=[chunk_id],
+            document_id=document_id or None,
+            document_ids=[document_id] if document_id else [],
+            source_title=title,
+            source_type=source_family,
+            source_refs=source_refs,
+            text=str(_row_value(chunk_row, "text") or "")[:1000],
+            global_evidence_ref=ref,
+            trace_status="chunk_bound",
+            metadata={
+                **chunk_metadata,
+                "document": document_metadata,
+                "document_id": document_id,
+                "research_run_id": run_id,
+                **({"attempt_id": attempt_id} if attempt_id else {}),
+            },
         )
 
     # ------------------------------------------------------------------
@@ -305,6 +476,17 @@ class EvidenceResolverService:
         document_id = chunk_payload.get("document_id") or (
             document_ids[0] if document_ids else None
         )
+        workspace_source = self._workspace_source_for_document(
+            conn,
+            workspace_id=workspace_id,
+            document_id=str(document_id or ""),
+        )
+        workspace_source_id = workspace_source.get("workspace_source_id")
+        source_asset_id = workspace_source.get("current_asset_id")
+        if workspace_source_id:
+            for source_ref in source_refs:
+                if not source_ref.get("workspace_source_id"):
+                    source_ref["workspace_source_id"] = workspace_source_id
         trace_status = "chunk_bound" if chunk_ids else "source_level_only"
         if not chunk_ids and not document_ids and not source_refs:
             trace_status = "citation_only"
@@ -339,6 +521,8 @@ class EvidenceResolverService:
             resolved=True,
             source_title=source_title,
             source_type=source_type,
+            workspace_source_id=workspace_source_id,
+            source_asset_id=source_asset_id,
             chunk_id=chunk_ids[0] if chunk_ids else None,
             chunk_ids=chunk_ids,
             document_id=document_id,
@@ -356,6 +540,27 @@ class EvidenceResolverService:
             text=chunk_payload.get("text"),
             metadata=metadata,
         )
+
+    @staticmethod
+    def _workspace_source_for_document(
+        conn: sqlite3.Connection,
+        *,
+        workspace_id: str,
+        document_id: str,
+    ) -> dict[str, Any]:
+        if not document_id:
+            return {}
+        row = conn.execute(
+            """
+            SELECT workspace_source_id, current_asset_id
+            FROM workspace_sources
+            WHERE workspace_id = ? AND document_id = ?
+            ORDER BY updated_at DESC
+            LIMIT 1
+            """,
+            (workspace_id, document_id),
+        ).fetchone()
+        return dict(row) if row else {}
 
     # ------------------------------------------------------------------
     # message_citation
@@ -557,8 +762,16 @@ class EvidenceResolverService:
         if ev_row is None:
             return meta
         keys = ev_row.keys()
+        raw_metadata = _row_value(ev_row, "metadata") if "metadata" in keys else None
+        if raw_metadata:
+            if isinstance(raw_metadata, str):
+                loaded = _json_load(raw_metadata, {})
+                if isinstance(loaded, dict):
+                    meta.update(loaded)
+            elif isinstance(raw_metadata, dict):
+                meta.update(raw_metadata)
         for k in ("title", "source_url", "coverage_ids", "document_id", "origin", "source_family"):
-            if k in keys:
+            if k in keys and ev_row[k] not in (None, ""):
                 meta[k] = ev_row[k]
         return meta
 

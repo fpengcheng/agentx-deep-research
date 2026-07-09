@@ -131,7 +131,21 @@ def _search_result_to_candidate(
     metadata: dict[str, Any] = {}
     if result.raw:
         metadata["raw"] = result.raw
-        raw_content = result.raw.get("raw_content") or result.raw.get("content")
+        raw_content_value = result.raw.get("raw_content") or result.raw.get("content")
+        raw_content_is_fulltext = any(
+            bool(result.raw.get(key))
+            for key in (
+                "raw_content_is_fulltext",
+                "content_is_fulltext",
+                "fulltext",
+                "is_fulltext",
+            )
+        )
+        if raw_content_value and raw_content_is_fulltext:
+            raw_content = str(raw_content_value)
+            metadata["raw_content_is_fulltext"] = True
+        elif raw_content_value:
+            metadata["raw_content_rejected_reason"] = "not_marked_fulltext"
     if result.provider == "local_mock" or "mock.local" in result.url:
         raw_content = "\n\n".join(
             part
@@ -143,6 +157,7 @@ def _search_result_to_candidate(
             if part
         )
         metadata["content_type"] = "text/plain"
+        metadata["raw_content_is_fulltext"] = True
     return SearchResultCandidate(
         title=result.title,
         url=result.url,
@@ -318,6 +333,7 @@ def _persist_active_search_fulltext_evidence(
         )
     pipeline = DocumentIngestionPipeline(
         artifact_dir=Path(evidence_db_path).parent / "artifacts",
+        trace_dir=Path(configurable.dag_trace_dir),
         fetcher=DocumentFetcher(
             artifact_dir=Path(evidence_db_path).parent / "artifacts",
             connect_timeout=float(configurable.fetch_connect_timeout_seconds),

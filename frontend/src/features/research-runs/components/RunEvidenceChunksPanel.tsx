@@ -15,17 +15,22 @@ type FilterValue = "all" | string;
 export function RunEvidenceChunksPanel({
   workspaceId,
   runId,
+  focusChunkId,
   legacyEvidenceItems = [],
   onOpenEvidence,
 }: {
   workspaceId: string | undefined;
   runId: string | undefined;
+  focusChunkId?: string;
   legacyEvidenceItems?: Record<string, unknown>[];
   onOpenEvidence?: (ref: string) => void;
 }) {
-  const chunksQuery = useResearchRunChunks(workspaceId, runId);
+  const [chunkOffset, setChunkOffset] = useState(0);
+  const chunkLimit = 50;
+  const chunksQuery = useResearchRunChunks(workspaceId, runId, chunkLimit, chunkOffset);
   const chunks = chunksQuery.data?.chunks ?? [];
   const summary = chunksQuery.data?.summary;
+  const pagination = chunksQuery.data?.pagination;
   const [selectedChunkId, setSelectedChunkId] = useState<string | undefined>();
   const [routeFilter, setRouteFilter] = useState<FilterValue>("all");
   const [taskFilter, setTaskFilter] = useState<FilterValue>("all");
@@ -33,13 +38,17 @@ export function RunEvidenceChunksPanel({
   const [statusFilter, setStatusFilter] = useState<"all" | "verified" | "writer" | "cited">("all");
 
   useEffect(() => {
+    if (focusChunkId && chunks.some((chunk) => chunk.chunkId === focusChunkId)) {
+      setSelectedChunkId(focusChunkId);
+      return;
+    }
     if (!selectedChunkId && chunks[0]?.chunkId) {
       setSelectedChunkId(chunks[0].chunkId);
     }
     if (selectedChunkId && chunks.length > 0 && !chunks.some((chunk) => chunk.chunkId === selectedChunkId)) {
       setSelectedChunkId(chunks[0].chunkId);
     }
-  }, [chunks, selectedChunkId]);
+  }, [chunks, focusChunkId, selectedChunkId]);
 
   const routeOptions = useMemo(
     () => Array.from(new Set(chunks.flatMap((chunk) => chunk.retrievalRoutes))).sort(),
@@ -82,7 +91,7 @@ export function RunEvidenceChunksPanel({
               </p>
             </div>
             <div className="rounded-md border border-[var(--agentx-border)] bg-[var(--agentx-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--agentx-ink-muted)]">
-              {chunksQuery.data?.documentCount ?? 0} documents · {chunks.length} chunks
+              {chunksQuery.data?.documentCount ?? 0} documents · {pagination?.total ?? chunks.length} chunks
             </div>
           </div>
         </div>
@@ -112,6 +121,27 @@ export function RunEvidenceChunksPanel({
               <option value="cited">cited</option>
             </select>
           </label>
+          <div className="ml-auto flex items-center gap-2 text-xs text-[var(--agentx-ink-muted)]">
+            <button
+              type="button"
+              className="rounded-md border border-[var(--agentx-border)] bg-[var(--agentx-surface)] px-2 py-1 disabled:cursor-not-allowed disabled:text-[var(--agentx-ink-faint)]"
+              disabled={chunkOffset <= 0 || chunksQuery.isFetching}
+              onClick={() => setChunkOffset((current) => Math.max(0, current - chunkLimit))}
+            >
+              Prev
+            </button>
+            <span>
+              {pagination ? `${pagination.offset + 1}-${Math.min(pagination.offset + pagination.limit, pagination.total)} of ${pagination.total}` : `${chunks.length} shown`}
+            </span>
+            <button
+              type="button"
+              className="rounded-md border border-[var(--agentx-border)] bg-[var(--agentx-surface)] px-2 py-1 disabled:cursor-not-allowed disabled:text-[var(--agentx-ink-faint)]"
+              disabled={!pagination?.hasMore || chunksQuery.isFetching}
+              onClick={() => setChunkOffset((current) => current + chunkLimit)}
+            >
+              Next
+            </button>
+          </div>
         </div>
 
         <div className="grid min-h-[520px] lg:grid-cols-[minmax(0,1fr)_minmax(380px,0.9fr)]">

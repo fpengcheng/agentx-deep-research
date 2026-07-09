@@ -472,6 +472,7 @@ async def run_red_blue_verifier(
     config: Any,
     coverage_trace: dict[str, Any] | None = None,
     final_report_coverage_map: dict[str, Any] | None = None,
+    claim_support_sets: dict[str, Any] | None = None,
 ) -> RedBlueResult:
     """Run the Red-Blue verifier with failure-safe audit generation."""
 
@@ -812,6 +813,7 @@ async def run_red_blue_verifier(
             initial_revision_actions=initial_revision_actions,
             coverage_trace=coverage_trace,
             final_report_coverage_map=final_report_coverage_map,
+            claim_support_sets=claim_support_sets,
         )
         _write_json(artifact_dir / "red_blue_audit.json", audit)
         return RedBlueResult(
@@ -895,6 +897,7 @@ async def run_red_blue_verifier(
             initial_revision_actions=initial_revision_actions,
             coverage_trace=coverage_trace,
             final_report_coverage_map=final_report_coverage_map,
+            claim_support_sets=claim_support_sets,
             error=str(exc),
         )
         _write_json(artifact_dir / "red_blue_audit.json", audit)

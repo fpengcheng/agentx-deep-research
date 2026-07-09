@@ -67,6 +67,8 @@ class CitationGraphBuilder:
         if not rows:
             rows = self._citation_rows_from_trace(trace_dir)
             resolution_source = "citation_render_trace"
+        if rows:
+            rows = self._enrich_rows_from_evidence_index(report_version_id, rows)
 
         items = [
             self._item_from_row(
@@ -97,6 +99,76 @@ class CitationGraphBuilder:
         payload = _load_json(row["content_json"], {}) if row and row["content_json"] else {}
         citations = payload.get("citations") if isinstance(payload, dict) else []
         return [item for item in _as_list(citations) if isinstance(item, dict)]
+
+    def _enrich_rows_from_evidence_index(
+        self,
+        report_version_id: str,
+        rows: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        evidence_by_ref = self._evidence_index_by_ref(report_version_id)
+        if not evidence_by_ref:
+            return rows
+        enriched: list[dict[str, Any]] = []
+        for row in rows:
+            ref = str(row.get("global_evidence_ref") or row.get("global_ref") or "")
+            evidence = evidence_by_ref.get(ref)
+            if not evidence:
+                enriched.append(row)
+                continue
+            chunk_id = evidence.get("chunk_id")
+            document_id = evidence.get("document_id")
+            source_refs = _as_list(evidence.get("source_refs"))
+            merged = {
+                **evidence,
+                **row,
+                "chunk_id": row.get("chunk_id") or chunk_id,
+                "document_id": row.get("document_id") or document_id,
+                "chunk_ids": _unique(
+                    _as_list(row.get("chunk_ids"))
+                    + ([chunk_id] if chunk_id else [])
+                ),
+                "document_ids": _unique(
+                    _as_list(row.get("document_ids"))
+                    + ([document_id] if document_id else [])
+                ),
+                "source_refs": _as_list(row.get("source_refs")) or source_refs,
+                "citation_safe": row.get("citation_safe", evidence.get("citation_safe", True)),
+                "claim_bindable": row.get("claim_bindable", evidence.get("claim_bindable", True)),
+                "selected_for_writer": row.get(
+                    "selected_for_writer",
+                    evidence.get("selected_for_writer", False),
+                ),
+            }
+            enriched.append(merged)
+        return enriched
+
+    def _evidence_index_by_ref(
+        self,
+        report_version_id: str,
+    ) -> dict[str, dict[str, Any]]:
+        with get_connection(self._db_path) as conn:
+            row = conn.execute(
+                """SELECT content_json
+                   FROM report_version_artifacts
+                   WHERE report_version_id = ? AND artifact_type = 'evidence_index'
+                   ORDER BY created_at DESC LIMIT 1""",
+                (report_version_id,),
+            ).fetchone()
+        payload = _load_json(row["content_json"], {}) if row and row["content_json"] else {}
+        entries = payload.get("entries") if isinstance(payload, dict) else []
+        result: dict[str, dict[str, Any]] = {}
+        for entry in _as_list(entries):
+            if not isinstance(entry, dict):
+                continue
+            refs = [
+                entry.get("global_ref"),
+                entry.get("global_evidence_ref"),
+                entry.get("evidence_id"),
+            ]
+            for ref in refs:
+                if ref:
+                    result[str(ref)] = entry
+        return result
 
     def _citation_rows_from_trace(self, trace_dir: str | Path | None) -> list[dict[str, Any]]:
         payload = read_first_json(
@@ -145,7 +217,13 @@ class CitationGraphBuilder:
             + [document_to_run_source.get(document_id) for document_id in document_ids]
         )
         source_refs = self._source_refs(row, document_ids, run_source_ids)
-        resolved = bool(chunk_ids or document_ids or run_source_ids or source_refs)
+        resolved = bool(chunk_ids or document_ids or run_source_ids)
+        citation_safe = row.get("citation_safe")
+        if citation_safe is None:
+            citation_safe = resolved
+        claim_bindable = row.get("claim_bindable")
+        if claim_bindable is False:
+            citation_safe = False
         return ReportCitationGraphItem(
             citation_graph_item_id=uuid7_str(),
             workspace_id=report["workspace_id"],
@@ -159,7 +237,7 @@ class CitationGraphBuilder:
             document_ids=document_ids,
             run_source_ids=run_source_ids,
             source_refs=source_refs,
-            citation_safe=bool(row.get("citation_safe") or resolved),
+            citation_safe=bool(citation_safe),
             verified=bool(row.get("verified")),
             resolution_status="canonical" if resolved else "unresolved",
             resolution_source=resolution_source,

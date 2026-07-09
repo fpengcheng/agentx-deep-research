@@ -56,7 +56,20 @@ export function EvidenceDrawer() {
   const claimIds = stringArray(evidence?.claim_ids);
   const sourceRefs = objectArray(evidence?.source_refs);
   const traceStatus = stringValue(evidence?.trace_status ?? citationTrace.trace_status);
-  const rootRunId = stringValue(citationTrace.root_run_id);
+  const evidenceRunId = stringValue(citationTrace.root_run_id)
+    || stringValue(citationTrace.research_run_id)
+    || stringValue(evidenceMetadata.root_run_id)
+    || stringValue(evidenceMetadata.research_run_id)
+    || runIdFromEvref(stringValue(evidence?.global_evidence_ref));
+  const workspaceSourceId = stringValue(evidence?.workspace_source_id)
+    || sourceRefs.map((sourceRef) => stringValue(sourceRef.workspace_source_id)).find(Boolean)
+    || "";
+  const primaryChunkId = chunkIds[0] || "";
+  const evidenceTargetPath = workspaceSourceId && workspaceId
+    ? `/workspaces/${workspaceId}/sources?source=${encodeURIComponent(workspaceSourceId)}${primaryChunkId ? `&chunk=${encodeURIComponent(primaryChunkId)}` : ""}`
+    : evidenceRunId && workspaceId
+      ? `/workspaces/${workspaceId}/runs/${evidenceRunId}${primaryChunkId ? `?tab=evidence&chunk=${encodeURIComponent(primaryChunkId)}` : ""}`
+      : "";
 
   return (
     <div className="fixed inset-0 z-50 bg-black/20" onClick={closeEvidence}>
@@ -105,7 +118,7 @@ export function EvidenceDrawer() {
                   {traceStatus && traceStatus !== "chunk_bound" && (
                     <div className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
                       {traceStatus === "source_level_only"
-                        ? "This citation is source-level only. No chunk-level binding was recorded."
+                        ? "This citation is bound to a source/search-result record. The source is traceable, but no parsed document chunk was recorded for this evidence row."
                         : "This citation has no recorded chunk or source binding."}
                     </div>
                   )}
@@ -117,12 +130,15 @@ export function EvidenceDrawer() {
                     {typeof evidence.verified === "boolean" && <div><span className="text-blue-700">Verified: </span>{evidence.verified ? "Yes" : "No"}</div>}
                     {typeof evidence.citation_safe === "boolean" && <div><span className="text-blue-700">Citation safe: </span>{evidence.citation_safe ? "Yes" : "No"}</div>}
                   </div>
-                  {rootRunId && workspaceId && (
+                  {evidenceTargetPath && (
                     <Link
                       className="mt-3 inline-flex rounded border border-blue-200 bg-white px-2 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100"
-                      to={`/workspaces/${workspaceId}/runs/${rootRunId}`}
+                      to={evidenceTargetPath}
+                      onClick={closeEvidence}
                     >
-                      Open run evidence chunks
+                      {workspaceSourceId
+                        ? "Open parsed source chunk"
+                        : chunkIds.length > 0 ? "Open run evidence chunks" : "Open research run"}
                     </Link>
                   )}
                 </div>
@@ -135,7 +151,7 @@ export function EvidenceDrawer() {
                 {Boolean(evidence.source_type) && <div><span className="text-gray-500">Type: </span>{String(evidence.source_type)}</div>}
                 {Boolean(evidence.provider) && <div><span className="text-gray-500">Provider: </span>{String(evidence.provider)}</div>}
                 {evidence.is_external_source !== undefined && <div><span className="text-gray-500">External: </span>{evidence.is_external_source ? "Yes" : "No"}</div>}
-                {evidence.score !== undefined && <div><span className="text-gray-500">Score: </span>{String(evidence.score)}</div>}
+                {evidence.score !== undefined && evidence.score !== null && <div><span className="text-gray-500">Score: </span>{String(evidence.score)}</div>}
               </div>
               {Boolean(evidence.text) && (
                 <div>
@@ -170,9 +186,14 @@ export function EvidenceDrawer() {
                               {stringValue(sourceRef.title) || stringValue(sourceRef.source_title) || "Untitled source"}
                             </div>
                             {Boolean(sourceRef.url) && (
-                              <div className="break-all font-mono text-[11px] text-gray-500">
+                              <a
+                                className="break-all font-mono text-[11px] text-blue-700 hover:underline"
+                                href={String(sourceRef.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
                                 {String(sourceRef.url)}
-                              </div>
+                              </a>
                             )}
                             {Boolean(sourceRef.source_family || sourceRef.source_type) && (
                               <div className="mt-1 text-[11px] text-gray-500">
@@ -240,6 +261,13 @@ function stringArray(value: unknown): string[] {
 
 function stringValue(value: unknown): string {
   return value === null || value === undefined ? "" : String(value);
+}
+
+function runIdFromEvref(ref: string): string {
+  const prefix = "evref://";
+  const value = ref.trim();
+  if (!value.startsWith(prefix)) return "";
+  return value.slice(prefix.length).split("/").filter(Boolean)[0] ?? "";
 }
 
 function formatTraceStatus(status: string): string {

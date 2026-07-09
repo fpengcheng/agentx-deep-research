@@ -235,12 +235,20 @@ class EvidenceMapSourceRefView(BaseModel):
 class ClaimEvidenceMapItemView(BaseModel):
     claim_id: str
     claim_text: str
+    support_set_id: str | None = None
+    claim_type: str | None = None
+    support_status: str | None = None
     action: str | None = None
     risk_level: str | None = None
     confidence: str | None = None
     coverage_ids: list[str] = Field(default_factory=list)
     evidence_ids: list[str] = Field(default_factory=list)
     chunk_ids: list[str] = Field(default_factory=list)
+    primary_chunk_ids: list[str] = Field(default_factory=list)
+    supporting_chunk_ids: list[str] = Field(default_factory=list)
+    context_chunk_ids: list[str] = Field(default_factory=list)
+    structured_chunk_ids: list[str] = Field(default_factory=list)
+    contradicting_chunk_ids: list[str] = Field(default_factory=list)
     citation_markers: list[str] = Field(default_factory=list)
     source_count: int = 0
     supporting_source_count: int = 0
@@ -254,7 +262,12 @@ class ClaimEvidenceMapItemView(BaseModel):
 class CitationEvidenceMapItemView(BaseModel):
     citation_key: str
     marker: str | None = None
+    claim_ids: list[str] = Field(default_factory=list)
+    support_set_ids: list[str] = Field(default_factory=list)
     chunk_ids: list[str] = Field(default_factory=list)
+    supporting_chunk_ids: list[str] = Field(default_factory=list)
+    context_chunk_ids: list[str] = Field(default_factory=list)
+    structured_chunk_ids: list[str] = Field(default_factory=list)
     document_ids: list[str] = Field(default_factory=list)
     source_count: int = 0
     sources: list[EvidenceMapSourceRefView] = Field(default_factory=list)
@@ -565,6 +578,122 @@ class ResearchRunDetailView(BaseModel):
     child_runs: list[ChildRunSummary]
     repair_merge_summaries: list[RepairMergeSummaryView] = Field(default_factory=list)
     report_versions: list[ReportVersionSummary]
+
+
+class PaginationView(BaseModel):
+    limit: int
+    offset: int
+    total: int
+    has_more: bool = False
+
+
+class ResearchRunOverviewCounts(BaseModel):
+    coverage_items: int = 0
+    task_items: int = 0
+    documents: int = 0
+    sources: int = 0
+    chunks: int = 0
+    claims: int = 0
+    citations: int = 0
+    graph_edges: int = 0
+    artifacts: int = 0
+    events: int = 0
+    audit_panels: int = 0
+
+
+class ResearchRunReportOverview(BaseModel):
+    latest_report_version_id: str | None = None
+    latest_report_status: str | None = None
+    final_report_artifact_id: str | None = None
+    report_versions: list[ReportVersionSummary] = Field(default_factory=list)
+
+
+class ResearchRunOverviewView(BaseModel):
+    run: ResearchRunSummary
+    attempts: list[ResearchAttemptSummary] = Field(default_factory=list)
+    counts: ResearchRunOverviewCounts = Field(default_factory=ResearchRunOverviewCounts)
+    report: ResearchRunReportOverview = Field(default_factory=ResearchRunReportOverview)
+    artifact_contract: ArtifactContractView | None = None
+    verification_summary: VerificationSummaryView = Field(
+        default_factory=VerificationSummaryView
+    )
+
+
+class ResearchRunCoverageView(BaseModel):
+    coverage_items: list[CoverageTraceItemView] = Field(default_factory=list)
+
+
+class ResearchRunTaskView(BaseModel):
+    task_items: list[TaskTraceItemView] = Field(default_factory=list)
+
+
+class ResearchRunSourcesView(BaseModel):
+    source_summary: RunSourceSummary = Field(default_factory=RunSourceSummary)
+    source_items: list[RunSourceItemView] = Field(default_factory=list)
+    pagination: PaginationView
+
+
+class ResearchRunDiscoveryView(BaseModel):
+    discovery_summary: DiscoverySourceSummary = Field(
+        default_factory=DiscoverySourceSummary
+    )
+    discovery_items: list[DiscoverySourceItemView] = Field(default_factory=list)
+    source_scope_enforcement: SourceScopeEnforcementView | None = None
+    source_route_items: list[SourceRoutingItemView] = Field(default_factory=list)
+    pagination: PaginationView
+
+
+class ResearchRunSourceLifecycleView(BaseModel):
+    source_lifecycle_timeline: list[SourceLifecycleTimelineItemView] = Field(
+        default_factory=list
+    )
+    pagination: PaginationView
+
+
+class ResearchRunEvidenceMapSummaryView(BaseModel):
+    source_count: int = 0
+    document_count: int = 0
+    chunk_count: int = 0
+    claim_count: int = 0
+    citation_count: int = 0
+    edge_count_estimate: int = 0
+    top_cited_sources: list[RunSourceItemView] = Field(default_factory=list)
+
+
+class ResearchRunEvidenceMapView(BaseModel):
+    evidence_graph: EvidenceGraphView = Field(default_factory=EvidenceGraphView)
+    source_items: list[RunSourceItemView] = Field(default_factory=list)
+    claim_evidence_items: list[ClaimEvidenceMapItemView] = Field(default_factory=list)
+    citation_evidence_items: list[CitationEvidenceMapItemView] = Field(
+        default_factory=list
+    )
+
+
+class ResearchRunClaimEvidenceView(BaseModel):
+    claim_evidence_items: list[ClaimEvidenceMapItemView] = Field(default_factory=list)
+    pagination: PaginationView
+
+
+class ResearchRunCitationEvidenceView(BaseModel):
+    citation_evidence_items: list[CitationEvidenceMapItemView] = Field(
+        default_factory=list
+    )
+    pagination: PaginationView
+
+
+class ResearchRunAuditView(BaseModel):
+    audit: dict[str, AuditArtifactView] = Field(default_factory=dict)
+    artifact_contract: ArtifactContractView | None = None
+    contract_warnings: list[str] = Field(default_factory=list)
+
+
+class ResearchRunEventsView(BaseModel):
+    events: list[ResearchRunEventView] = Field(default_factory=list)
+    pagination: PaginationView
+
+
+class ResearchRunArtifactsView(BaseModel):
+    artifacts: list[ArtifactSummary] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -900,6 +1029,7 @@ class RunChunkListView(BaseModel):
     chunks: list[ChunkListItemView]
     summary: ChunkQualitySummaryView
     document_count: int = 0
+    pagination: PaginationView | None = None
 
 
 class SourceHistoricalRunView(BaseModel):

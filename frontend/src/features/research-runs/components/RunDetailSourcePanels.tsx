@@ -3,10 +3,14 @@ type DiscoveryPanelProps = {
   discoverySummary: Record<string, unknown>;
   sourceScopeEnforcement: Record<string, unknown>;
   sourceRouteItems: Record<string, unknown>[];
+  pagination?: Record<string, unknown> | null;
+  onPageChange?: (offset: number) => void;
 };
 
 type SourceLifecyclePanelProps = {
   items: Record<string, unknown>[];
+  pagination?: Record<string, unknown> | null;
+  onPageChange?: (offset: number) => void;
 };
 
 type RunSourcesPanelProps = {
@@ -22,6 +26,8 @@ type RunSourcesPanelProps = {
   officialAcademicPromotableCount: number;
   citationSafePromotableCount: number;
   verifiedPromotableCount: number;
+  pagination?: Record<string, unknown> | null;
+  onPageChange?: (offset: number) => void;
   onToggleSource: (sourceId: string, checked: boolean) => void;
   onSaveSource: (source: Record<string, unknown>) => void;
   onSaveBatch: (mode: string, runSourceIds?: string[]) => void;
@@ -32,6 +38,8 @@ export function RunDiscoveryPanel({
   discoverySummary,
   sourceScopeEnforcement,
   sourceRouteItems,
+  pagination,
+  onPageChange,
 }: DiscoveryPanelProps) {
   return (
     <div className="space-y-4">
@@ -45,11 +53,12 @@ export function RunDiscoveryPanel({
       <SourceScopeEnforcementPanel summary={sourceScopeEnforcement} />
       <SourceRoutingPanel routes={sourceRouteItems} />
       <DiscoveredSourcesTable discoveryItems={discoveryItems} />
+      <PaginationControls pagination={pagination} onPageChange={onPageChange} />
     </div>
   );
 }
 
-export function RunSourceLifecyclePanel({ items }: SourceLifecyclePanelProps) {
+export function RunSourceLifecyclePanel({ items, pagination, onPageChange }: SourceLifecyclePanelProps) {
   const rebuiltCount = items.filter((item) => String(item.sync_source ?? "") === "read_model_rebuild").length;
   const liveCount = items.filter((item) => String(item.sync_source ?? "") === "live_execution").length;
   return (
@@ -128,6 +137,7 @@ export function RunSourceLifecyclePanel({ items }: SourceLifecyclePanelProps) {
           </table>
         </div>
       </div>
+      <PaginationControls pagination={pagination} onPageChange={onPageChange} />
     </section>
   );
 }
@@ -145,6 +155,8 @@ export function RunSourcesPanel({
   officialAcademicPromotableCount,
   citationSafePromotableCount,
   verifiedPromotableCount,
+  pagination,
+  onPageChange,
   onToggleSource,
   onSaveSource,
   onSaveBatch,
@@ -179,6 +191,43 @@ export function RunSourcesPanel({
         onToggleSource={onToggleSource}
         onSaveSource={onSaveSource}
       />
+      <PaginationControls pagination={pagination} onPageChange={onPageChange} />
+    </div>
+  );
+}
+
+function PaginationControls({
+  pagination,
+  onPageChange,
+}: {
+  pagination?: Record<string, unknown> | null;
+  onPageChange?: (offset: number) => void;
+}) {
+  if (!pagination || !onPageChange) return null;
+  const limit = Number(pagination.limit ?? 50);
+  const offset = Number(pagination.offset ?? 0);
+  const total = Number(pagination.total ?? 0);
+  const hasMore = Boolean(pagination.has_more ?? pagination.hasMore);
+  if (total <= limit && offset === 0) return null;
+  return (
+    <div className="agentx-panel flex flex-wrap items-center justify-end gap-2 px-4 py-3 text-xs text-[var(--agentx-ink-muted)]">
+      <button
+        type="button"
+        className="rounded-md border border-[var(--agentx-border)] bg-[var(--agentx-surface)] px-2 py-1 disabled:cursor-not-allowed disabled:text-[var(--agentx-ink-faint)]"
+        disabled={offset <= 0}
+        onClick={() => onPageChange(Math.max(0, offset - limit))}
+      >
+        Prev
+      </button>
+      <span>{total === 0 ? "0 of 0" : `${offset + 1}-${Math.min(offset + limit, total)} of ${total}`}</span>
+      <button
+        type="button"
+        className="rounded-md border border-[var(--agentx-border)] bg-[var(--agentx-surface)] px-2 py-1 disabled:cursor-not-allowed disabled:text-[var(--agentx-ink-faint)]"
+        disabled={!hasMore}
+        onClick={() => onPageChange(offset + limit)}
+      >
+        Next
+      </button>
     </div>
   );
 }

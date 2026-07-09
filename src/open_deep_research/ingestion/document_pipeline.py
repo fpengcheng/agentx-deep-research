@@ -74,6 +74,7 @@ class DocumentIngestionPipeline:
         self,
         *,
         artifact_dir: str | Path = "data/evidence/artifacts",
+        trace_dir: str | Path | None = None,
         fetcher: DocumentFetcher | None = None,
         html_parser: HTMLParser | None = None,
         pdf_parser: PDFParser | None = None,
@@ -93,7 +94,7 @@ class DocumentIngestionPipeline:
         retrieval_text_builder: RetrievalTextBuilder | None = None,
     ) -> None:
         self.artifact_dir = Path(artifact_dir)
-        self.trace_dir = self.artifact_dir.parent
+        self.trace_dir = Path(trace_dir) if trace_dir is not None else self.artifact_dir.parent
         self.clean_dir = self.artifact_dir / "clean"
         self.media_dir = self.artifact_dir / "media"
         self.clean_dir.mkdir(parents=True, exist_ok=True)
@@ -287,6 +288,34 @@ class DocumentIngestionPipeline:
             if cleaned_blocks
             else self.cleaner.clean(parsed.clean_text)
         )
+        error_page_reason = self._network_error_page_reason(
+            text=cleaned_text,
+            parsed=parsed,
+            fetch_trace=fetch_trace,
+            source_url=canonical_url_value or candidate.url,
+        )
+        if error_page_reason:
+            fetch_trace = {
+                **fetch_trace,
+                "failure_reason": error_page_reason,
+                "error_type": "fetch_error_page",
+            }
+            self._write_ingestion_trace(
+                candidate=candidate,
+                canonical_url=canonical_url_value,
+                document=None,
+                chunks=[],
+                content_type=content_type or parsed.content_type,
+                error=error_page_reason,
+                used_cached_document=False,
+                fetch_trace=fetch_trace,
+            )
+            return IngestionResult(
+                document=None,
+                chunks=[],
+                error=error_page_reason,
+                metadata={"fetch_trace": fetch_trace},
+            )
         if not cleaned_text:
             self._write_ingestion_trace(
                 candidate=candidate,
@@ -550,6 +579,40 @@ class DocumentIngestionPipeline:
         self._append_trace_records(self.trace_dir / "chunk_quality_trace.json", records)
 
     @staticmethod
+    def _network_error_page_reason(
+        *,
+        text: str,
+        parsed: ParsedDocument,
+        fetch_trace: dict,
+        source_url: str | None,
+    ) -> str | None:
+        """Classify network/CDN error pages returned as parseable text."""
+
+        channel = str(fetch_trace.get("fetch_channel") or "").lower()
+        if channel == "local_file":
+            return None
+        final_url = str(fetch_trace.get("final_url") or source_url or "").lower()
+        title = str(parsed.title or "").strip().lower()
+        body = " ".join((text or "").strip().lower().split())
+        sample = " ".join(part for part in (title, body[:3000], final_url) if part)
+        if not sample:
+            return None
+
+        if "errors.edgesuite.net" in sample:
+            return "fetch_error_page:akamai_access_denied"
+        if "access denied" in sample and "reference #" in sample and len(body) < 4000:
+            return "fetch_error_page:access_denied"
+        if "you don't have permission to access" in sample and len(body) < 4000:
+            return "fetch_error_page:access_denied"
+        if "the requested url was rejected" in sample and len(body) < 4000:
+            return "fetch_error_page:request_rejected"
+        if "please enable cookies" in sample and "access" in sample and len(body) < 4000:
+            return "fetch_error_page:cookie_or_bot_challenge"
+        if "captcha" in sample and len(body) < 4000:
+            return "fetch_error_page:captcha"
+        return None
+
+    @staticmethod
     def _append_trace_record(path: Path, record: dict) -> None:
         DocumentIngestionPipeline._append_trace_records(path, [record])
 
@@ -755,7 +818,7 @@ class DocumentIngestionPipeline:
     ) -> tuple[ParsedDocument, str | None, str, str | None, str | None, dict]:
         fetched_at = datetime.now(UTC).isoformat()
         metadata_content_type = candidate.metadata.get("content_type")
-        if candidate.raw_content is not None:
+        if candidate.raw_content is not None and self._should_parse_raw_content(candidate):
             content_type = metadata_content_type or self._guess_content_type(candidate.url)
             parsed = self.unified_parser.parse_text(candidate.raw_content, content_type=content_type)
             fetch_trace = {
@@ -831,6 +894,32 @@ class DocumentIngestionPipeline:
             "fetch_channel": getattr(fetch_result, "fetch_channel", None),
             "error_type": getattr(fetch_result, "error_type", None),
         }
+
+    @staticmethod
+    def _should_parse_raw_content(candidate: SearchResultCandidate) -> bool:
+        """Only trusted full-text payloads may bypass URL fetching.
+
+        Search APIs often expose a `content` field that is just a snippet. Treating
+        that as a fetched document produces one tiny chunk per result and makes
+        run evidence look chunk-bound while not actually being full-text evidence.
+        """
+
+        metadata = candidate.metadata or {}
+        if any(
+            bool(metadata.get(key))
+            for key in (
+                "raw_content_is_fulltext",
+                "content_is_fulltext",
+                "fulltext",
+                "is_fulltext",
+            )
+        ):
+            return True
+        provider = str(candidate.provider or "").lower()
+        url = str(candidate.url or "").lower()
+        if provider in {"workspace_text", "local_mock"}:
+            return True
+        return "mock.local" in url
 
     @staticmethod
     def _document_fetch_trace(document: DocumentRecord | None) -> dict:

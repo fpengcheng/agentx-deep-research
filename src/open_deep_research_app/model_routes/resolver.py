@@ -10,6 +10,8 @@ from open_deep_research_app.workspace.domain.settings import WorkspaceModelMatri
 
 DEFAULT_BASE_MODEL = "deepseek:deepseek-v4-flash"
 DEFAULT_VISION_MODEL = VISION_DEFAULT
+DEFAULT_EMBEDDING_MODEL = "text-embedding-v4"
+DEFAULT_RERANKER_MODEL = "qwen-flash"
 
 MODEL_ROUTE_GROUPS: dict[str, tuple[str, ...]] = {
     "planning": (
@@ -131,6 +133,12 @@ def resolve_model_matrix(
         if route in MODEL_ROUTE_GROUPS["media"] and override is None:
             source = "vision_default"
             route_model = DEFAULT_VISION_MODEL
+        if route == "embedding" and override is None:
+            source = "embedding_default"
+            route_model = DEFAULT_EMBEDDING_MODEL
+        if route == "llm_reranker" and override is None:
+            source = "reranker_default"
+            route_model = DEFAULT_RERANKER_MODEL
         if override is not None:
             source = "route_override" if route_override is not None else "group_override"
             if override.mode == "disabled":
@@ -162,6 +170,7 @@ def model_for_route(
 
 def model_catalog() -> list[dict[str, Any]]:
     deepseek_configured = bool(os.environ.get("DEEPSEEK_API_KEY"))
+    dashscope_configured = bool(os.environ.get("DASHSCOPE_API_KEY"))
     catalog = [
         {
             "model": DEFAULT_BASE_MODEL,
@@ -173,6 +182,20 @@ def model_catalog() -> list[dict[str, Any]]:
                 "structured_output",
                 "long_context",
             ],
+        },
+        {
+            "model": DEFAULT_EMBEDDING_MODEL,
+            "provider": "dashscope",
+            "configured": dashscope_configured,
+            "status": "available" if dashscope_configured else "unconfigured",
+            "capabilities": ["embedding_ping"],
+        },
+        {
+            "model": DEFAULT_RERANKER_MODEL,
+            "provider": "dashscope",
+            "configured": dashscope_configured,
+            "status": "available" if dashscope_configured else "unconfigured",
+            "capabilities": ["chat_ping", "reranker_ping"],
         },
     ]
     for profile_name, profile in vision_model_profiles().items():

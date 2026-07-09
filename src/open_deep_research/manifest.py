@@ -55,6 +55,7 @@ V2_ARTIFACT_FILES = [
     "writer_revision_trace.json",
     "claims.json",
     "claim_evidence_outline.json",
+    "claim_support_sets.json",
     "claim_evidence_bindings.json",
     "citation_render_trace.json",
     "final_report_input_findings.md",

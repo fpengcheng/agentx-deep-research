@@ -90,7 +90,9 @@ class OpenAICompatibleVisionProvider:
                 return stripped
             if stripped.startswith("data:"):
                 normalized = OpenAICompatibleVisionProvider._normalize_data_url(stripped)
-                return normalized or stripped
+                if normalized:
+                    return normalized
+                raise ValueError("Invalid image data URL for VLM request.")
             if os.path.exists(stripped):
                 with open(stripped, "rb") as handle:
                     image = handle.read()
@@ -98,7 +100,10 @@ class OpenAICompatibleVisionProvider:
                 try:
                     image = base64.b64decode(stripped, validate=True)
                 except (binascii.Error, ValueError):
-                    return f"data:{mime_type};base64,{stripped}"
+                    raise ValueError(
+                        "Image input must be bytes, an existing file path, an http(s) URL, "
+                        "a valid data URL, or valid base64."
+                    ) from None
         image, mime_type = OpenAICompatibleVisionProvider._normalize_image_bytes(
             image,
             mime_type=mime_type,

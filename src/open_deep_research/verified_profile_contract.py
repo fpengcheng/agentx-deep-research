@@ -21,6 +21,7 @@ APP_CONTRACT_DEEP_REQUIRED = (
     "retrieval_trace.json",
     "source_routing_trace.json",
     "claim_evidence_outline.json",
+    "claim_support_sets.json",
     "citation_render_trace.json",
 )
 
@@ -40,6 +41,7 @@ CHECKER_TRACE_ARTIFACTS = [
     "compression_trace.json",
     "coverage_evidence_pack.json",
     "claim_evidence_outline.json",
+    "claim_support_sets.json",
     "citation_render_trace.json",
     "claims.json",
     "claim_evidence_bindings.json",

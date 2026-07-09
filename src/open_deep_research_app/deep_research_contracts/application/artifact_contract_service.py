@@ -49,6 +49,21 @@ def _config_value(config: dict[str, Any], *keys: str) -> Any:
     return None
 
 
+def _infer_depth(*, depth: str, rag_profile: str) -> str:
+    if depth and depth != "unknown":
+        return depth
+    profile = rag_profile.lower()
+    if profile == "dag_fulltext_claim_bound_verified":
+        return "verified_full"
+    if "verified_standard" in profile:
+        return "verified_standard"
+    if "verified_lite" in profile:
+        return "verified_lite"
+    if profile.startswith("dag_") or "deep" in profile:
+        return "deep"
+    return depth or "unknown"
+
+
 class ArtifactContractService:
     def __init__(self, db_path=None) -> None:
         self._db_path = db_path
@@ -75,11 +90,14 @@ class ArtifactContractService:
             trace_dir=trace_dir,
             artifact_dir=artifact_dir,
         )
-        depth = str(_config_value(canonical_config, "depth") or "unknown")
         rag_profile = str(
             _config_value(canonical_config, "rag_profile")
             or _config_value(canonical_config, "resolved_rag_profile")
             or "unknown"
+        )
+        depth = _infer_depth(
+            depth=str(_config_value(canonical_config, "depth") or "unknown"),
+            rag_profile=rag_profile,
         )
         red_blue_mode = str(
             _config_value(canonical_config, "red_blue_mode")

@@ -145,7 +145,22 @@ def search_result_to_candidate(
     """Convert a normalized search result into a full-text ingestion candidate."""
 
     metadata = dict(result.raw or {})
-    raw_content = metadata.get("raw_content") or metadata.get("content")
+    raw_content = None
+    raw_content_value = metadata.get("raw_content") or metadata.get("content")
+    raw_content_is_fulltext = any(
+        bool(metadata.get(key))
+        for key in (
+            "raw_content_is_fulltext",
+            "content_is_fulltext",
+            "fulltext",
+            "is_fulltext",
+        )
+    )
+    if raw_content_value and raw_content_is_fulltext:
+        raw_content = str(raw_content_value)
+        metadata["raw_content_is_fulltext"] = True
+    elif raw_content_value:
+        metadata["raw_content_rejected_reason"] = "not_marked_fulltext"
     if result.provider == "local_mock" or "mock.local" in result.url:
         raw_content = "\n\n".join(
             part
@@ -157,6 +172,7 @@ def search_result_to_candidate(
             if part
         )
         metadata["content_type"] = "text/plain"
+        metadata["raw_content_is_fulltext"] = True
     inferred_family = infer_source_family(
         url=result.url,
         title=result.title,

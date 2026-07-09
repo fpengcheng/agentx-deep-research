@@ -30,6 +30,7 @@ from open_deep_research_app.ui_read_models.domain.models import (
     ChunkQualitySummaryView,
     EvidenceGraphEdgeView,
     EvidenceGraphView,
+    PaginationView,
     PdfPageGeometryView,
     RunChunkListView,
     SourceChunkListView,
@@ -130,7 +131,16 @@ class ChunkInspectorService:
             metadata=chunk.metadata,
         )
 
-    def list_run_chunks(self, workspace_id: str, run_id: str) -> RunChunkListView:
+    def list_run_chunks(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> RunChunkListView:
+        limit = max(1, min(200, int(limit or 50)))
+        offset = max(0, int(offset or 0))
         attempt = self._load_run_attempt(workspace_id, run_id)
         store = EvidenceStore(str(attempt["evidence_store_path"]))
         chunks = store.list_chunks()
@@ -142,7 +152,7 @@ class ChunkInspectorService:
             supports=supports,
             citation_usage=citation_usage,
         )
-        items = [
+        all_items = [
             self._chunk_item(
                 chunk,
                 index=index,
@@ -151,14 +161,21 @@ class ChunkInspectorService:
             )
             for index, chunk in enumerate(chunks)
         ]
+        items = all_items[offset:offset + limit]
         return RunChunkListView(
             workspace_id=workspace_id,
             run_id=run_id,
             attempt_id=str(attempt.get("attempt_id") or ""),
             evidence_store_path=str(attempt.get("evidence_store_path") or ""),
             chunks=items,
-            summary=self._summary(chunks, items),
+            summary=self._summary(chunks, all_items),
             document_count=len({chunk.document_id for chunk in chunks}),
+            pagination=PaginationView(
+                limit=limit,
+                offset=offset,
+                total=len(chunks),
+                has_more=offset + limit < len(chunks),
+            ),
         )
 
     def get_run_chunk_detail(

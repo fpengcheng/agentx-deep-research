@@ -177,6 +177,39 @@ CLAIM_OUTLINE_SUMMARY_FIELDS = [
 
 CLAIM_OUTLINE_TOP_LEVEL_FIELDS = ["outline_id", "run_id", "items", "summary"]
 
+CLAIM_SUPPORT_SET_TOP_LEVEL_FIELDS = [
+    "schema_version",
+    "run_id",
+    "builder",
+    "support_sets",
+    "summary",
+]
+
+CLAIM_SUPPORT_SET_REQUIRED_FIELDS = [
+    "support_set_id",
+    "claim_id",
+    "claim_text",
+    "claim_type",
+    "support_status",
+    "primary_evidence",
+    "supporting_evidence",
+    "citation_markers",
+]
+
+CLAIM_SUPPORT_EVIDENCE_REQUIRED_FIELDS = [
+    "chunk_id",
+    "role",
+    "support_status",
+    "excerpt",
+]
+
+CLAIM_SUPPORT_SET_SUMMARY_FIELDS = [
+    "support_set_count",
+    "claim_count",
+    "primary_evidence_count",
+    "supporting_evidence_count",
+]
+
 COMPRESSION_FUNNEL_STAGES = [
     "retrieved",
     "after_source_gate",
@@ -700,6 +733,7 @@ def _load_trace_payloads(trace_dir: Path | None) -> dict[str, Any]:
         "claim_evidence_bindings.json",
         "revision_actions.json",
         "claim_evidence_outline.json",
+        "claim_support_sets.json",
         "ingestion_trace.json",
         "chunk_quality_trace.json",
         "compression_trace.json",
@@ -952,6 +986,152 @@ def _trace_entries(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, dict) and not payload.get("_invalid_json"):
         return [payload]
     return []
+
+
+def _claim_support_sets_status(
+    *,
+    payload: Any,
+    store: EvidenceStore,
+    citation_trace: dict[str, Any],
+) -> dict[str, Any]:
+    metadata_chunk_ids = _metadata_chunk_ids(store)
+    if payload is None:
+        return {
+            "present": False,
+            "support_set_count": 0,
+            "missing_top_level_fields": CLAIM_SUPPORT_SET_TOP_LEVEL_FIELDS,
+            "missing_support_set_fields": CLAIM_SUPPORT_SET_REQUIRED_FIELDS,
+            "missing_evidence_fields": CLAIM_SUPPORT_EVIDENCE_REQUIRED_FIELDS,
+            "missing_summary_fields": CLAIM_SUPPORT_SET_SUMMARY_FIELDS,
+            "support_sets_without_primary": 0,
+            "unknown_chunk_ids": [],
+            "metadata_only_chunk_ids": [],
+            "citation_support_link_count": 0,
+            "complete": False,
+        }
+    if isinstance(payload, dict) and payload.get("_invalid_json"):
+        return {
+            "present": True,
+            "invalid_json": True,
+            "support_set_count": 0,
+            "missing_top_level_fields": CLAIM_SUPPORT_SET_TOP_LEVEL_FIELDS,
+            "missing_support_set_fields": CLAIM_SUPPORT_SET_REQUIRED_FIELDS,
+            "missing_evidence_fields": CLAIM_SUPPORT_EVIDENCE_REQUIRED_FIELDS,
+            "missing_summary_fields": CLAIM_SUPPORT_SET_SUMMARY_FIELDS,
+            "support_sets_without_primary": 0,
+            "unknown_chunk_ids": [],
+            "metadata_only_chunk_ids": [],
+            "citation_support_link_count": 0,
+            "complete": False,
+        }
+    if not isinstance(payload, dict):
+        return {
+            "present": True,
+            "support_set_count": 0,
+            "missing_top_level_fields": CLAIM_SUPPORT_SET_TOP_LEVEL_FIELDS,
+            "missing_support_set_fields": CLAIM_SUPPORT_SET_REQUIRED_FIELDS,
+            "missing_evidence_fields": CLAIM_SUPPORT_EVIDENCE_REQUIRED_FIELDS,
+            "missing_summary_fields": CLAIM_SUPPORT_SET_SUMMARY_FIELDS,
+            "support_sets_without_primary": 0,
+            "unknown_chunk_ids": [],
+            "metadata_only_chunk_ids": [],
+            "citation_support_link_count": 0,
+            "complete": False,
+        }
+    raw_sets = payload.get("support_sets")
+    support_sets = raw_sets if isinstance(raw_sets, list) else []
+    set_dicts = [item for item in support_sets if isinstance(item, dict)]
+    summary = payload.get("summary")
+    if not isinstance(summary, dict):
+        summary = {}
+    evidence_items = [
+        evidence
+        for item in set_dicts
+        for key in (
+            "primary_evidence",
+            "supporting_evidence",
+            "context_evidence",
+            "structured_evidence",
+            "contradicting_evidence",
+        )
+        for evidence in (item.get(key) if isinstance(item.get(key), list) else [])
+        if isinstance(evidence, dict)
+    ]
+    missing_top_level_fields = [
+        field for field in CLAIM_SUPPORT_SET_TOP_LEVEL_FIELDS if field not in payload
+    ]
+    missing_support_set_fields = sorted(
+        {
+            field
+            for item in set_dicts
+            for field in CLAIM_SUPPORT_SET_REQUIRED_FIELDS
+            if field not in item
+        }
+    )
+    missing_evidence_fields = sorted(
+        {
+            field
+            for evidence in evidence_items
+            for field in CLAIM_SUPPORT_EVIDENCE_REQUIRED_FIELDS
+            if field not in evidence
+        }
+    )
+    missing_summary_fields = [
+        field for field in CLAIM_SUPPORT_SET_SUMMARY_FIELDS if field not in summary
+    ]
+    support_sets_without_primary = len(
+        [
+            item
+            for item in set_dicts
+            if not isinstance(item.get("primary_evidence"), list)
+            or not item.get("primary_evidence")
+        ]
+    )
+    unknown_chunk_ids = sorted(
+        {
+            str(evidence.get("chunk_id") or "")
+            for evidence in evidence_items
+            if not evidence.get("chunk_id")
+            or store.get_chunk(str(evidence.get("chunk_id"))) is None
+        }
+    )
+    metadata_only_chunk_ids = sorted(
+        chunk_id for chunk_id in unknown_chunk_ids if chunk_id in metadata_chunk_ids
+    )
+    citation_support_link_count = 0
+    references = citation_trace.get("references")
+    if isinstance(references, list):
+        citation_support_link_count = len(
+            [
+                reference
+                for reference in references
+                if isinstance(reference, dict)
+                and (
+                    reference.get("support_set_ids")
+                    or reference.get("claim_ids")
+                    or reference.get("supporting_chunk_ids")
+                )
+            ]
+        )
+    return {
+        "present": True,
+        "support_set_count": len(set_dicts),
+        "missing_top_level_fields": missing_top_level_fields,
+        "missing_support_set_fields": missing_support_set_fields,
+        "missing_evidence_fields": missing_evidence_fields,
+        "missing_summary_fields": missing_summary_fields,
+        "support_sets_without_primary": support_sets_without_primary,
+        "unknown_chunk_ids": unknown_chunk_ids,
+        "metadata_only_chunk_ids": metadata_only_chunk_ids,
+        "citation_support_link_count": citation_support_link_count,
+        "complete": bool(set_dicts)
+        and not missing_top_level_fields
+        and not missing_support_set_fields
+        and not missing_evidence_fields
+        and not missing_summary_fields
+        and support_sets_without_primary == 0
+        and not unknown_chunk_ids,
+    }
 
 
 def _ingestion_artifact_status(payload: Any) -> dict[str, Any]:
@@ -1774,6 +1954,11 @@ def build_summary(args: argparse.Namespace) -> dict[str, Any]:
         payload=trace_payloads.get("claim_evidence_outline"),
         store=store,
     )
+    claim_support_sets_status = _claim_support_sets_status(
+        payload=trace_payloads.get("claim_support_sets"),
+        store=store,
+        citation_trace=citation_trace,
+    )
     ingestion_artifact_status = _ingestion_artifact_status(
         trace_payloads.get("ingestion_trace")
     )
@@ -1839,6 +2024,7 @@ def build_summary(args: argparse.Namespace) -> dict[str, Any]:
             "citation_render_trace": citation_trace_status,
             "citation_invalid_reasons": citation_invalid_reason_status,
             "claim_evidence_outline": claim_outline_artifact_status,
+            "claim_support_sets": claim_support_sets_status,
             "ingestion_trace": ingestion_artifact_status,
             "chunk_quality_trace": chunk_quality_artifact_status,
             "coverage_evidence_pack": coverage_evidence_pack_status,
@@ -1935,6 +2121,23 @@ def build_summary(args: argparse.Namespace) -> dict[str, Any]:
             warnings.append(warning)
     if trace_dir is not None and not claim_outline_artifact_status.get("complete"):
         warning = "claim_evidence_outline_missing_valid_claim_items"
+        if verified_profile:
+            missing.append(warning)
+        else:
+            warnings.append(warning)
+    if trace_dir is not None and not claim_support_sets_status.get("complete"):
+        warning = "claim_support_sets_missing_valid_primary_support_sets"
+        if verified_profile:
+            missing.append(warning)
+        else:
+            warnings.append(warning)
+    if (
+        trace_dir is not None
+        and claim_support_sets_status.get("present")
+        and citation_trace
+        and claim_support_sets_status.get("citation_support_link_count", 0) <= 0
+    ):
+        warning = "citation_trace_missing_claim_support_set_links"
         if verified_profile:
             missing.append(warning)
         else:

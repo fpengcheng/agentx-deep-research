@@ -30,14 +30,30 @@ from open_deep_research_app.ui_read_models.domain.models import (
     EvidenceGraphView,
     EvidenceMapSourceRefView,
     EvidenceSummary,
+    PaginationView,
     RepairMergeSummaryView,
     ReportVersionSummary,
     ResearchAttemptSummary,
+    ResearchRunArtifactsView,
+    ResearchRunAuditView,
+    ResearchRunCitationEvidenceView,
+    ResearchRunClaimEvidenceView,
+    ResearchRunCoverageView,
     ResearchRunDetailView,
+    ResearchRunDiscoveryView,
+    ResearchRunEventsView,
     ResearchRunEventView,
+    ResearchRunEvidenceMapSummaryView,
+    ResearchRunEvidenceMapView,
     ResearchRunListItemView,
     ResearchRunListView,
+    ResearchRunOverviewCounts,
+    ResearchRunOverviewView,
+    ResearchRunReportOverview,
+    ResearchRunSourceLifecycleView,
+    ResearchRunSourcesView,
     ResearchRunSummary,
+    ResearchRunTaskView,
     ResearchRunTotalsView,
     RunSourceItemView,
     RunSourceSummary,
@@ -73,6 +89,7 @@ AUDIT_ARTIFACT_FILES = {
     "writer_argument_input": "writer_argument_input.json",
     "writer_trace": "writer_trace.json",
     "claim_evidence_outline": "claim_evidence_outline.json",
+    "claim_support_sets": "claim_support_sets.json",
     "claim_evidence_bindings": "claim_evidence_bindings.json",
     "citation_render_trace": "citation_render_trace.json",
     "red_blue_audit": "red_blue_audit.json",
@@ -194,6 +211,373 @@ class ResearchRunViewService:
     def list_runs(self, workspace_id: str) -> ResearchRunListView:
         return self.build_list_view(workspace_id)
 
+    def build_overview(self, workspace_id: str, run_id: str) -> ResearchRunOverviewView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            run = self._get_run_summary(run_id, conn)
+            attempts = self._get_attempts(run_id, conn)
+            reports = self._get_report_versions(run_id, conn)
+            artifact_contract = self._get_artifact_contract(workspace_id, run_id, conn)
+            audit_count = len(self._audit_artifact_index(run_id, conn))
+            verification_summary = self._get_verification_summary(
+                run_id,
+                conn,
+                {},
+            )
+            coverage_count = len(self._get_coverage_items(run_id, conn))
+            task_count = len(self._get_task_items(run_id, conn))
+            documents, chunks = self._latest_attempt_evidence_counts(run_id, conn)
+            claim_count = self._claim_count_from_traces(run_id, conn)
+            citation_count = self._citation_count_from_traces(run_id, conn)
+            artifact_count = self._count_rows(
+                conn,
+                "research_run_artifacts",
+                "research_run_id = ?",
+                (run_id,),
+            )
+            event_count = self._count_rows(
+                conn,
+                "research_run_events",
+                "research_run_id = ?",
+                (run_id,),
+            )
+            source_count = max(documents, self._cheap_run_source_count(run_id, conn))
+
+        latest_report = reports[0] if reports else None
+        return ResearchRunOverviewView(
+            run=run,
+            attempts=attempts,
+            counts=ResearchRunOverviewCounts(
+                coverage_items=coverage_count,
+                task_items=task_count,
+                documents=documents,
+                sources=source_count,
+                chunks=chunks,
+                claims=claim_count,
+                citations=citation_count,
+                graph_edges=documents + chunks + claim_count + citation_count,
+                artifacts=artifact_count,
+                events=event_count,
+                audit_panels=audit_count,
+            ),
+            report=ResearchRunReportOverview(
+                latest_report_version_id=(
+                    latest_report.report_version_id if latest_report else None
+                ),
+                latest_report_status=latest_report.status if latest_report else None,
+                final_report_artifact_id=self._latest_final_report_artifact_id(run_id),
+                report_versions=reports,
+            ),
+            artifact_contract=artifact_contract,
+            verification_summary=verification_summary,
+        )
+
+    def build_coverage_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+    ) -> ResearchRunCoverageView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            return ResearchRunCoverageView(
+                coverage_items=self._get_coverage_items(run_id, conn),
+            )
+
+    def build_task_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+    ) -> ResearchRunTaskView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            return ResearchRunTaskView(task_items=self._get_task_items(run_id, conn))
+
+    def build_sources_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ResearchRunSourcesView:
+        limit, offset = self._normalize_page(limit, offset)
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            sources = self._get_run_sources(run_id, conn)
+            self._apply_verified_source_status(run_id, sources, conn)
+            self._apply_promotion_status(workspace_id, sources, conn)
+            total = len(sources)
+            return ResearchRunSourcesView(
+                source_summary=self._summarize_sources(sources),
+                source_items=[
+                    self._slim_run_source(source)
+                    for source in sources[offset:offset + limit]
+                ],
+                pagination=self._pagination(total=total, limit=limit, offset=offset),
+            )
+
+    def build_discovery_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ResearchRunDiscoveryView:
+        limit, offset = self._normalize_page(limit, offset)
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            sources = self._get_run_sources(run_id, conn)
+            discovery = self._get_discovery_sources(run_id, conn, sources)
+            source_routes = self._get_source_route_items(run_id, conn)
+            source_scope_enforcement = self._get_source_scope_enforcement(
+                run_id,
+                conn,
+                source_routes,
+                discovery,
+            )
+            total = len(discovery)
+            return ResearchRunDiscoveryView(
+                discovery_summary=self._summarize_discovery(discovery),
+                discovery_items=[
+                    self._slim_discovery_source(item)
+                    for item in discovery[offset:offset + limit]
+                ],
+                source_scope_enforcement=source_scope_enforcement,
+                source_route_items=[
+                    route.model_copy(update={"metadata": {}})
+                    for route in source_routes
+                ],
+                pagination=self._pagination(total=total, limit=limit, offset=offset),
+            )
+
+    def build_source_lifecycle_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ResearchRunSourceLifecycleView:
+        limit, offset = self._normalize_page(limit, offset, default=100)
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            items = self._get_source_lifecycle_timeline(workspace_id, run_id, conn)
+            total = len(items)
+            return ResearchRunSourceLifecycleView(
+                source_lifecycle_timeline=items[offset:offset + limit],
+                pagination=self._pagination(total=total, limit=limit, offset=offset),
+            )
+
+    def build_evidence_map_summary(
+        self,
+        workspace_id: str,
+        run_id: str,
+    ) -> ResearchRunEvidenceMapSummaryView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            documents, chunks = self._latest_attempt_evidence_counts(run_id, conn)
+            return ResearchRunEvidenceMapSummaryView(
+                source_count=max(documents, self._cheap_run_source_count(run_id, conn)),
+                document_count=documents,
+                chunk_count=chunks,
+                claim_count=self._claim_count_from_traces(run_id, conn),
+                citation_count=self._citation_count_from_traces(run_id, conn),
+                edge_count_estimate=documents + chunks,
+                top_cited_sources=[],
+            )
+
+    def build_evidence_map_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        include_graph: bool = True,
+    ) -> ResearchRunEvidenceMapView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            sources = self._get_run_sources(run_id, conn)
+            coverage = self._get_coverage_items(run_id, conn)
+            tasks = self._get_task_items(run_id, conn)
+            claim_items = self._get_claim_evidence_items(run_id, conn, sources)
+            citation_items = self._get_citation_evidence_items(run_id, conn, sources)
+            graph = (
+                self._get_evidence_graph(
+                    run_id=run_id,
+                    conn=conn,
+                    sources=sources,
+                    coverage_items=coverage,
+                    task_items=tasks,
+                    claim_items=claim_items,
+                    citation_items=citation_items,
+                )
+                if include_graph
+                else EvidenceGraphView()
+            )
+            return ResearchRunEvidenceMapView(
+                evidence_graph=graph,
+                source_items=[self._slim_run_source(source) for source in sources],
+                claim_evidence_items=[
+                    item.model_copy(update={"metadata": {}})
+                    for item in claim_items
+                ],
+                citation_evidence_items=[
+                    item.model_copy(update={"metadata": {}})
+                    for item in citation_items
+                ],
+            )
+
+    def build_claim_evidence_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ResearchRunClaimEvidenceView:
+        limit, offset = self._normalize_page(limit, offset)
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            sources = self._get_run_sources(run_id, conn)
+            items = self._get_claim_evidence_items(run_id, conn, sources)
+            total = len(items)
+            page = [
+                item.model_copy(update={"metadata": {}})
+                for item in items[offset:offset + limit]
+            ]
+            return ResearchRunClaimEvidenceView(
+                claim_evidence_items=page,
+                pagination=self._pagination(total=total, limit=limit, offset=offset),
+            )
+
+    def build_citation_evidence_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ResearchRunCitationEvidenceView:
+        limit, offset = self._normalize_page(limit, offset)
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            payload = self._read_trace_payload(
+                run_id,
+                conn,
+                "citation_render_trace.json",
+            )
+            references = (
+                payload.get("references")
+                if isinstance(payload, dict)
+                else []
+            )
+            if not isinstance(references, list):
+                references = []
+            total = len(references)
+            page_refs = references[offset:offset + limit]
+            items: list[CitationEvidenceMapItemView] = []
+            for index, reference in enumerate(page_refs, start=offset + 1):
+                if not isinstance(reference, dict):
+                    continue
+                chunk_ids = [
+                    str(item)
+                    for item in (
+                        reference.get("chunk_ids")
+                        or reference.get("cited_chunk_ids")
+                        or (
+                            [reference.get("chunk_id")]
+                            if reference.get("chunk_id")
+                            else []
+                        )
+                    )
+                    if str(item)
+                ]
+                document_ids = [
+                    str(item)
+                    for item in (
+                        reference.get("document_ids")
+                        or reference.get("cited_document_ids")
+                        or (
+                            [reference.get("document_id")]
+                            if reference.get("document_id")
+                            else []
+                        )
+                    )
+                    if str(item)
+                ]
+                items.append(
+                    CitationEvidenceMapItemView(
+                        citation_key=str(
+                            reference.get("citation_key")
+                            or reference.get("marker")
+                            or reference.get("number")
+                            or f"citation:{index}"
+                        ),
+                        marker=(
+                            str(reference.get("marker"))
+                            if reference.get("marker") is not None
+                            else None
+                        ),
+                        chunk_ids=chunk_ids,
+                        document_ids=document_ids,
+                        source_count=0,
+                        sources=[],
+                        metadata={},
+                    )
+                )
+            page = [
+                item.model_copy(update={"metadata": {}})
+                for item in items
+            ]
+            return ResearchRunCitationEvidenceView(
+                citation_evidence_items=page,
+                pagination=self._pagination(total=total, limit=limit, offset=offset),
+            )
+
+    def build_audit_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+    ) -> ResearchRunAuditView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            audit = self._get_audit_artifacts(workspace_id, run_id, conn)
+            artifact_contract = self._get_artifact_contract(workspace_id, run_id, conn)
+            return ResearchRunAuditView(
+                audit=audit,
+                artifact_contract=artifact_contract,
+                contract_warnings=(
+                    artifact_contract.warnings if artifact_contract is not None else []
+                ),
+            )
+
+    def build_events_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ResearchRunEventsView:
+        limit, offset = self._normalize_page(limit, offset, default=100)
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            events = self._get_events(run_id, conn)
+            total = len(events)
+            return ResearchRunEventsView(
+                events=events[offset:offset + limit],
+                pagination=self._pagination(total=total, limit=limit, offset=offset),
+            )
+
+    def build_artifacts_view(
+        self,
+        workspace_id: str,
+        run_id: str,
+    ) -> ResearchRunArtifactsView:
+        with get_connection(self._db_path) as conn:
+            self._ensure_workspace(workspace_id, run_id, conn)
+            return ResearchRunArtifactsView(artifacts=self._get_artifacts(run_id, conn))
+
     def build_detail(self, workspace_id: str, run_id: str) -> ResearchRunDetailView:
         with get_connection(self._db_path) as conn:
             self._ensure_workspace(workspace_id, run_id, conn)
@@ -203,40 +587,17 @@ class ResearchRunViewService:
             coverage = self._get_coverage_items(run_id, conn)
             tasks = self._get_task_items(run_id, conn)
             evidence = self._get_evidence_summary(run_id, conn)
-            sources = self._get_run_sources(run_id, conn)
-            self._apply_verified_source_status(run_id, sources, conn)
-            self._apply_promotion_status(workspace_id, sources, conn)
-            discovery = self._get_discovery_sources(run_id, conn, sources)
-            self._sync_source_lifecycle_tables(
-                workspace_id=workspace_id,
-                run_id=run_id,
-                sources=sources,
-                discovery=discovery,
-                conn=conn,
+            documents, _chunks = self._latest_attempt_evidence_counts(run_id, conn)
+            source_summary = RunSourceSummary(
+                total=max(documents, self._cheap_run_source_count(run_id, conn)),
             )
-            source_routes = self._get_source_route_items(run_id, conn)
-            source_scope_enforcement = self._get_source_scope_enforcement(
-                run_id,
-                conn,
-                source_routes,
-                discovery,
-            )
-            source_lifecycle_timeline = self._get_source_lifecycle_timeline(
-                workspace_id, run_id, conn
-            )
-            claim_evidence = self._get_claim_evidence_items(run_id, conn, sources)
-            citation_evidence = self._get_citation_evidence_items(
-                run_id, conn, sources
-            )
-            evidence_graph = self._get_evidence_graph(
-                run_id=run_id,
-                conn=conn,
-                sources=sources,
-                coverage_items=coverage,
-                task_items=tasks,
-                claim_items=claim_evidence,
-                citation_items=citation_evidence,
-            )
+            discovery_summary = DiscoverySourceSummary()
+            source_routes: list[SourceRoutingItemView] = []
+            source_scope_enforcement = None
+            source_lifecycle_timeline: list[SourceLifecycleTimelineItemView] = []
+            claim_evidence: list[ClaimEvidenceMapItemView] = []
+            citation_evidence: list[CitationEvidenceMapItemView] = []
+            evidence_graph = EvidenceGraphView()
             events = self._get_events(run_id, conn)
             artifacts = self._get_artifacts(run_id, conn)
             audit = self._get_audit_artifacts(workspace_id, run_id, conn)
@@ -259,10 +620,10 @@ class ResearchRunViewService:
             task_items=tasks,
             evidence_summary=evidence,
             verification_summary=verification_summary,
-            source_summary=self._summarize_sources(sources),
-            source_items=sources,
-            discovery_summary=self._summarize_discovery(discovery),
-            discovery_items=discovery,
+            source_summary=source_summary,
+            source_items=[],
+            discovery_summary=discovery_summary,
+            discovery_items=[],
             source_scope_enforcement=source_scope_enforcement,
             source_route_items=source_routes,
             source_lifecycle_timeline=source_lifecycle_timeline,
@@ -517,6 +878,51 @@ class ResearchRunViewService:
             add_node("claim", claim.claim_id)
             for coverage_id in claim.coverage_ids:
                 add_edge("coverage_claim", "coverage", coverage_id, "claim", claim.claim_id)
+            for chunk_id in claim.primary_chunk_ids:
+                add_edge(
+                    "claim_primary_evidence",
+                    "claim",
+                    claim.claim_id,
+                    "chunk",
+                    chunk_id,
+                    {"support_set_id": claim.support_set_id},
+                )
+            for chunk_id in claim.supporting_chunk_ids:
+                add_edge(
+                    "claim_supporting_evidence",
+                    "claim",
+                    claim.claim_id,
+                    "chunk",
+                    chunk_id,
+                    {"support_set_id": claim.support_set_id},
+                )
+            for chunk_id in claim.context_chunk_ids:
+                add_edge(
+                    "claim_context_evidence",
+                    "claim",
+                    claim.claim_id,
+                    "chunk",
+                    chunk_id,
+                    {"support_set_id": claim.support_set_id},
+                )
+            for chunk_id in claim.structured_chunk_ids:
+                add_edge(
+                    "claim_structured_evidence",
+                    "claim",
+                    claim.claim_id,
+                    "chunk",
+                    chunk_id,
+                    {"support_set_id": claim.support_set_id},
+                )
+            for chunk_id in claim.contradicting_chunk_ids:
+                add_edge(
+                    "claim_contradicting_evidence",
+                    "claim",
+                    claim.claim_id,
+                    "chunk",
+                    chunk_id,
+                    {"support_set_id": claim.support_set_id},
+                )
             for chunk_id in claim.chunk_ids:
                 add_edge("claim_supported_by_chunk", "claim", claim.claim_id, "chunk", chunk_id)
             for source in claim.sources:
@@ -542,9 +948,41 @@ class ResearchRunViewService:
                     )
         for citation in citation_items:
             add_node("citation", citation.citation_key)
+            for claim_id in citation.claim_ids:
+                add_edge(
+                    "citation_belongs_to_claim",
+                    "citation",
+                    citation.citation_key,
+                    "claim",
+                    claim_id,
+                    {"support_set_ids": citation.support_set_ids},
+                )
             for chunk_id in citation.chunk_ids:
                 add_edge(
+                    "citation_anchors_primary_chunk",
+                    "citation",
+                    citation.citation_key,
+                    "chunk",
+                    chunk_id,
+                )
+                add_edge(
                     "citation_resolves_to_chunk",
+                    "citation",
+                    citation.citation_key,
+                    "chunk",
+                    chunk_id,
+                )
+            for chunk_id in citation.supporting_chunk_ids:
+                add_edge(
+                    "citation_related_supporting_chunk",
+                    "citation",
+                    citation.citation_key,
+                    "chunk",
+                    chunk_id,
+                )
+            for chunk_id in citation.context_chunk_ids:
+                add_edge(
+                    "citation_related_context_chunk",
                     "citation",
                     citation.citation_key,
                     "chunk",
@@ -2150,6 +2588,13 @@ class ResearchRunViewService:
         conn,
         run_sources: list[RunSourceItemView],
     ) -> list[ClaimEvidenceMapItemView]:
+        support_set_items = self._get_claim_support_set_items(
+            run_id,
+            conn,
+            run_sources,
+        )
+        if support_set_items:
+            return support_set_items
         claim_support_items = self._get_claim_support_items(
             run_id,
             conn,
@@ -2246,6 +2691,118 @@ class ResearchRunViewService:
                         "required_evidence_count": raw_item.get(
                             "required_evidence_count"
                         ),
+                    },
+                )
+            )
+        return items
+
+    def _get_claim_support_set_items(
+        self,
+        run_id: str,
+        conn,
+        run_sources: list[RunSourceItemView],
+    ) -> list[ClaimEvidenceMapItemView]:
+        payload = self._read_trace_payload(run_id, conn, "claim_support_sets.json")
+        if not isinstance(payload, dict):
+            return []
+        raw_sets = payload.get("support_sets")
+        if not isinstance(raw_sets, list):
+            return []
+        source_index = self._run_source_index(run_sources)
+        items: list[ClaimEvidenceMapItemView] = []
+        for raw_set in raw_sets:
+            if not isinstance(raw_set, dict):
+                continue
+            primary_chunk_ids = self._string_list(raw_set.get("primary_chunk_ids"))
+            supporting_chunk_ids = self._string_list(
+                raw_set.get("supporting_chunk_ids")
+            )
+            context_chunk_ids = self._string_list(raw_set.get("context_chunk_ids"))
+            structured_chunk_ids = self._string_list(
+                raw_set.get("structured_chunk_ids")
+            )
+            contradicting_chunk_ids = self._string_list(
+                raw_set.get("contradicting_chunk_ids")
+            )
+            chunk_ids = sorted(
+                set(
+                    primary_chunk_ids
+                    + supporting_chunk_ids
+                    + context_chunk_ids
+                    + structured_chunk_ids
+                    + contradicting_chunk_ids
+                )
+            )
+            document_ids = self._string_list(raw_set.get("document_ids"))
+            sources = self._source_refs_for_document_or_chunk_ids(
+                run_id,
+                conn,
+                chunk_ids,
+                document_ids,
+                source_index,
+            )
+            items.append(
+                ClaimEvidenceMapItemView(
+                    claim_id=str(raw_set.get("claim_id") or ""),
+                    claim_text=str(raw_set.get("claim_text") or ""),
+                    support_set_id=(
+                        str(raw_set.get("support_set_id"))
+                        if raw_set.get("support_set_id") is not None
+                        else None
+                    ),
+                    claim_type=(
+                        str(raw_set.get("claim_type"))
+                        if raw_set.get("claim_type") is not None
+                        else None
+                    ),
+                    support_status=(
+                        str(raw_set.get("support_status"))
+                        if raw_set.get("support_status") is not None
+                        else None
+                    ),
+                    confidence=(
+                        str(raw_set.get("confidence"))
+                        if raw_set.get("confidence") is not None
+                        else None
+                    ),
+                    coverage_ids=self._string_list(raw_set.get("coverage_ids")),
+                    evidence_ids=self._string_list(
+                        (raw_set.get("metadata") or {}).get("evidence_ids")
+                        if isinstance(raw_set.get("metadata"), dict)
+                        else []
+                    ),
+                    chunk_ids=chunk_ids,
+                    primary_chunk_ids=primary_chunk_ids,
+                    supporting_chunk_ids=supporting_chunk_ids,
+                    context_chunk_ids=context_chunk_ids,
+                    structured_chunk_ids=structured_chunk_ids,
+                    contradicting_chunk_ids=contradicting_chunk_ids,
+                    citation_markers=[
+                        str(item.get("marker"))
+                        for item in raw_set.get("citation_markers") or []
+                        if isinstance(item, dict) and item.get("marker")
+                    ],
+                    source_count=len(sources),
+                    supporting_source_count=len(
+                        {
+                            ref.run_source_id or ref.url or ref.title or index
+                            for index, ref in enumerate(sources)
+                            if any(chunk in ref.chunk_ids for chunk in supporting_chunk_ids)
+                        }
+                    ),
+                    contradicting_source_count=len(contradicting_chunk_ids),
+                    insufficient_source_count=len(raw_set.get("missing_evidence") or []),
+                    red_blue_flagged=bool(contradicting_chunk_ids),
+                    sources=sources,
+                    metadata={
+                        "support_set_id": raw_set.get("support_set_id"),
+                        "claim_type": raw_set.get("claim_type"),
+                        "support_status": raw_set.get("support_status"),
+                        "required_evidence_policy": raw_set.get(
+                            "required_evidence_policy"
+                        ),
+                        "missing_evidence": raw_set.get("missing_evidence") or [],
+                        "source": "claim_support_sets",
                     },
                 )
             )
@@ -2502,7 +3059,20 @@ class ResearchRunViewService:
                         if reference.get("marker") is not None
                         else None
                     ),
+                    claim_ids=self._string_list(reference.get("claim_ids")),
+                    support_set_ids=self._string_list(
+                        reference.get("support_set_ids")
+                    ),
                     chunk_ids=chunk_ids,
+                    supporting_chunk_ids=self._string_list(
+                        reference.get("supporting_chunk_ids")
+                    ),
+                    context_chunk_ids=self._string_list(
+                        reference.get("context_chunk_ids")
+                    ),
+                    structured_chunk_ids=self._string_list(
+                        reference.get("structured_chunk_ids")
+                    ),
                     document_ids=document_ids,
                     source_count=len(source_refs),
                     sources=source_refs,
@@ -2514,9 +3084,14 @@ class ResearchRunViewService:
                             "chunk_id",
                             "chunk_ids",
                             "cited_chunk_ids",
+                            "supporting_chunk_ids",
+                            "context_chunk_ids",
+                            "structured_chunk_ids",
                             "document_id",
                             "document_ids",
                             "cited_document_ids",
+                            "claim_ids",
+                            "support_set_ids",
                         }
                     },
                 )
@@ -2552,7 +3127,7 @@ class ResearchRunViewService:
                 MAX(title) AS title,
                 MAX(source_url) AS source_url,
                 MAX(search_provider) AS provider,
-                MAX(chunk_text) AS text_preview,
+                MAX(SUBSTR(chunk_text, 1, 700)) AS text_preview,
                 COUNT(*) AS evidence_count,
                 SUM(CASE WHEN COALESCE(is_external_source, 1) THEN 1 ELSE 0 END) AS external_count,
                 SUM(CASE WHEN COALESCE(selected_for_writer, 0) THEN 1 ELSE 0 END) AS selected_count,
@@ -2764,24 +3339,39 @@ class ResearchRunViewService:
         source_index: dict[str, RunSourceItemView],
     ) -> list[EvidenceMapSourceRefView]:
         refs: list[EvidenceMapSourceRefView] = []
+        matched_document_ids: set[str] = set()
         for source in source_index.values():
             if source.document_id and source.document_id in document_ids:
-                refs.append(self._source_ref_from_source_or_row(source, None))
+                ref = self._source_ref_from_source_or_row(source, None)
+                for chunk_id in chunk_ids:
+                    if chunk_id and chunk_id not in ref.chunk_ids:
+                        ref.chunk_ids.append(chunk_id)
+                refs.append(ref)
+                matched_document_ids.add(source.document_id)
                 continue
             source_chunk_id = source.metadata.get("chunk_id")
             if source_chunk_id and str(source_chunk_id) in chunk_ids:
-                refs.append(self._source_ref_from_source_or_row(source, None))
+                ref = self._source_ref_from_source_or_row(source, None)
+                chunk_id = str(source_chunk_id)
+                if chunk_id not in ref.chunk_ids:
+                    ref.chunk_ids.append(chunk_id)
+                refs.append(ref)
         missing_chunk_ids = [
             chunk_id
             for chunk_id in chunk_ids
             if not any(chunk_id in ref.chunk_ids for ref in refs)
+        ]
+        missing_document_ids = [
+            document_id
+            for document_id in document_ids
+            if document_id not in matched_document_ids
         ]
         refs.extend(
             self._source_refs_from_chunk_documents(
                 run_id,
                 conn,
                 missing_chunk_ids,
-                document_ids,
+                missing_document_ids,
                 source_index,
             )
         )
@@ -2970,6 +3560,156 @@ class ResearchRunViewService:
             return None
 
     @staticmethod
+    def _normalize_page(
+        limit: int,
+        offset: int,
+        *,
+        default: int = 50,
+        maximum: int = 200,
+    ) -> tuple[int, int]:
+        try:
+            normalized_limit = int(limit)
+        except (TypeError, ValueError):
+            normalized_limit = default
+        try:
+            normalized_offset = int(offset)
+        except (TypeError, ValueError):
+            normalized_offset = 0
+        normalized_limit = max(1, min(maximum, normalized_limit))
+        normalized_offset = max(0, normalized_offset)
+        return normalized_limit, normalized_offset
+
+    @staticmethod
+    def _pagination(*, total: int, limit: int, offset: int) -> PaginationView:
+        return PaginationView(
+            total=max(0, total),
+            limit=limit,
+            offset=offset,
+            has_more=offset + limit < total,
+        )
+
+    @staticmethod
+    def _count_rows(conn, table: str, where: str, params: tuple[Any, ...]) -> int:
+        if not _table_exists(conn, table):
+            return 0
+        row = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", params).fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def _latest_attempt_evidence_counts(self, run_id: str, conn) -> tuple[int, int]:
+        path = self._latest_evidence_store_path(run_id, conn)
+        if path is None:
+            return 0, 0
+        try:
+            with sqlite3.connect(path) as evidence_conn:
+                documents = (
+                    self._count_rows(evidence_conn, "documents", "1 = 1", ())
+                    if _table_exists(evidence_conn, "documents")
+                    else 0
+                )
+                chunks = (
+                    self._count_rows(evidence_conn, "evidence_chunks", "1 = 1", ())
+                    if _table_exists(evidence_conn, "evidence_chunks")
+                    else 0
+                )
+        except sqlite3.Error:
+            logger.exception("failed_to_count_attempt_evidence", extra={"run_id": run_id})
+            return 0, 0
+        return documents, chunks
+
+    def _claim_count_from_traces(self, run_id: str, conn) -> int:
+        outline = self._read_trace_payload(run_id, conn, "claim_evidence_outline.json")
+        if isinstance(outline, dict):
+            summary = outline.get("summary")
+            if isinstance(summary, dict):
+                return int(summary.get("keep_claim_count") or 0) + int(
+                    summary.get("repair_claim_count") or 0
+                )
+            claims = outline.get("claims")
+            if isinstance(claims, list):
+                return len(claims)
+        return 0
+
+    def _citation_count_from_traces(self, run_id: str, conn) -> int:
+        trace = self._read_trace_payload(run_id, conn, "citation_render_trace.json")
+        if isinstance(trace, dict):
+            summary = trace.get("summary")
+            if isinstance(summary, dict):
+                for key in (
+                    "valid_citation_marker_count",
+                    "citation_marker_count",
+                    "citation_count",
+                ):
+                    if key in summary:
+                        return int(summary.get(key) or 0)
+            for key in ("valid_citation_marker_count", "citation_marker_count"):
+                if key in trace:
+                    return int(trace.get(key) or 0)
+        return 0
+
+    def _cheap_run_source_count(self, run_id: str, conn) -> int:
+        if _table_exists(conn, "run_sources"):
+            return self._count_rows(conn, "run_sources", "research_run_id = ?", (run_id,))
+        if _table_exists(conn, "source_lifecycle_events"):
+            row = conn.execute(
+                "SELECT COUNT(DISTINCT COALESCE(run_source_id, document_id, url, candidate_source_id)) "
+                "FROM source_lifecycle_events WHERE research_run_id = ?",
+                (run_id,),
+            ).fetchone()
+            return int(row[0] or 0) if row else 0
+        return 0
+
+    def _latest_final_report_artifact_id(self, run_id: str) -> str | None:
+        with get_connection(self._db_path) as conn:
+            if not _table_exists(conn, "research_run_artifacts"):
+                return None
+            row = conn.execute(
+                "SELECT artifact_id FROM research_run_artifacts "
+                "WHERE research_run_id = ? AND artifact_type = 'final_report' "
+                "ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            return str(row[0]) if row and row[0] else None
+
+    def _audit_artifact_index(self, run_id: str, conn) -> list[str]:
+        row = conn.execute(
+            "SELECT trace_dir, artifact_dir FROM research_attempts "
+            "WHERE research_run_id = ? ORDER BY attempt_number DESC LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        trace_dir = Path(row[0]) if row and row[0] else None
+        artifact_dir = Path(row[1]) if row and row[1] else None
+        present: list[str] = []
+        for key, filename in AUDIT_ARTIFACT_FILES.items():
+            candidates = []
+            if trace_dir is not None:
+                candidates.append(trace_dir / filename)
+            if artifact_dir is not None:
+                candidates.append(artifact_dir / filename)
+            if any(path.exists() and path.is_file() for path in candidates):
+                present.append(key)
+        return present
+
+    @staticmethod
+    def _slim_run_source(source: RunSourceItemView) -> RunSourceItemView:
+        preview = source.text_preview
+        if preview and len(preview) > 700:
+            preview = preview[:700] + "..."
+        return source.model_copy(
+            update={
+                "text_preview": preview,
+                "metadata": {},
+                "verified_claim_ids": source.verified_claim_ids[:20],
+                "verified_chunk_ids": source.verified_chunk_ids[:20],
+            }
+        )
+
+    @staticmethod
+    def _slim_discovery_source(
+        source: DiscoverySourceItemView,
+    ) -> DiscoverySourceItemView:
+        return source.model_copy(update={"metadata": {}})
+
+    @staticmethod
     def _summarize_sources(sources: list[RunSourceItemView]) -> RunSourceSummary:
         return RunSourceSummary(
             total=len(sources),
@@ -3044,6 +3784,16 @@ class ResearchRunViewService:
         except (TypeError, json.JSONDecodeError):
             return default
         return parsed if isinstance(parsed, type(default)) else default
+
+    @staticmethod
+    def _string_list(value) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [value] if value.strip() else []
+        if isinstance(value, list | tuple | set):
+            return [str(item) for item in value if str(item)]
+        return [str(value)] if str(value) else []
 
     @staticmethod
     def _json_dump(value) -> str:

@@ -131,11 +131,15 @@ from open_deep_research.vlm import build_vision_model_provider
 from open_deep_research.writer import (
     assess_insight_preflight,
     build_claim_evidence_outline,
+    build_claim_support_sets,
     build_coverage_aware_writer_inputs,
+    enrich_citation_render_trace_with_support_sets,
     format_references,
     render_chunk_citations,
     render_claim_bound_writer_context,
+    render_claim_support_set_writer_context,
     render_coverage_aware_findings,
+    write_claim_support_sets,
     write_final_report_coverage_map,
     write_insight_preflight,
     write_writer_trace,
@@ -584,6 +588,28 @@ def _retrieval_text_score_components(chunk) -> dict[str, Any]:
     }
 
 
+def _evidence_row_chunk_id(row: dict[str, Any]) -> str | None:
+    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    value = metadata.get("chunk_id") or row.get("chunk_id")
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _is_external_gateway_result(result: dict[str, Any]) -> bool:
+    source_url = str(result.get("source_url") or result.get("url") or "")
+    return source_url.startswith("http") and result.get("origin") != "workspace"
+
+
+def _run_id_from_config(config: RunnableConfig | None, fallback: str = "default") -> str:
+    config_dict = {}
+    if config:
+        config_dict = config.get("configurable", {}) or {}
+    run_id = str(config_dict.get("thread_id") or config_dict.get("run_id") or "").strip()
+    return run_id or fallback
+
+
 def _persist_fulltext_evidence(
     *,
     task: ResearchTask,
@@ -598,7 +624,7 @@ def _persist_fulltext_evidence(
     round_number: int,
 ) -> int:
     """Persist fetched document chunks while keeping legacy evidence rows populated."""
-    run_id = str(config.get("configurable", {}).get("thread_id", "")) or "default"
+    run_id = _run_id_from_config(config)
     trace_dir = Path(configurable.evidence_store_path).parent
     fetch_observability = (
         FetchObservability(trace_dir)
@@ -1072,6 +1098,7 @@ def _build_document_ingestion_pipeline(
 
     return DocumentIngestionPipeline(
         artifact_dir=Path(configurable.evidence_store_path).parent / "artifacts",
+        trace_dir=Path(configurable.dag_trace_dir),
         fetcher=DocumentFetcher(
             artifact_dir=Path(configurable.evidence_store_path).parent / "artifacts",
             connect_timeout=float(configurable.fetch_connect_timeout_seconds),
@@ -1140,7 +1167,7 @@ async def _run_single_retrieval(
 
     # Snapshot-grounded workspace retrieval
     if retrieval_gateway is not None:
-        run_id = str(config.get("configurable", {}).get("run_id", ""))
+        run_id = _run_id_from_config(config, fallback="")
         attempt_id = str(config.get("configurable", {}).get("attempt_id", ""))
         retrieval_query = augment_query_for_source_constraints(query, task_source_text)
 
@@ -1155,8 +1182,59 @@ async def _run_single_retrieval(
             allow_external_search=getattr(retrieval_gateway, 'allow_external_search', False),
         )
 
+        query_constraint = infer_query_constraint(
+            query=retrieval_query,
+            task_text=task_source_text,
+        )
+        retrieval_broker_trace = {
+            "task_id": task.task_id,
+            "provider": "workspace_fts5" if gateway_results else "none",
+            "source_count": len(gateway_results),
+            "effective_source_count": len(gateway_results),
+            "actual_source_families": list(dict.fromkeys(
+                str(result.get("source_family") or result.get("origin") or "local")
+                for result in gateway_results
+            )),
+            "retrieval_status": "success" if gateway_results else "empty",
+            "gateway_path": True,
+        }
+        source_constraint_metadata = {
+            "query_constraint": query_constraint.to_dict(),
+            "provider_attempts": [],
+            "fallback_used": False,
+            "provider_query": retrieval_query,
+            "query_was_truncated": False,
+            "search_errors": [],
+            "gateway_path": True,
+        }
+
         # Build RetrievalResult-compatible return
         from open_deep_research.evidence.schema import RetrievalResult
+        retrieval_results = [
+            SearchResult(
+                title=str(r.get("title", "")),
+                url=str(r.get("source_url") or r.get("url", "")),
+                snippet=str(r.get("content") or r.get("chunk_text", ""))[:500],
+                provider=(
+                    "workspace_fts5"
+                    if r.get("origin") == "workspace"
+                    else str(
+                        r.get("provider")
+                        or r.get("source_type")
+                        or "provider_chain"
+                    )
+                ),
+                score=float(r.get("score", 0.0) or 0.0),
+                raw={
+                    **r,
+                    "source_family": (
+                        r.get("source_family")
+                        or ("web" if _is_external_gateway_result(r) else "local")
+                    ),
+                },
+            )
+            for r in gateway_results
+        ]
         retrieval_result = RetrievalResult(
             task_id=task.task_id,
             query=retrieval_query,
@@ -1166,25 +1244,7 @@ async def _run_single_retrieval(
             source_count=len(gateway_results),
             effective_source_count=len(gateway_results),
             search_errors=[],
-            results=[
-                SearchResult(
-                    title=str(r.get("title", "")),
-                    url=str(r.get("source_url") or r.get("url", "")),
-                    snippet=str(r.get("content") or r.get("chunk_text", ""))[:500],
-                    provider=(
-                        "workspace_fts5"
-                        if r.get("origin") == "workspace"
-                        else str(
-                            r.get("provider")
-                            or r.get("source_type")
-                            or "provider_chain"
-                        )
-                    ),
-                    score=float(r.get("score", 0.0) or 0.0),
-                    raw=r,
-                )
-                for r in gateway_results
-            ],
+            results=retrieval_results,
             provider_query=retrieval_query,
             query_was_truncated=False,
             provider_attempts=[],
@@ -1202,10 +1262,43 @@ async def _run_single_retrieval(
             search_errors=[],
         )
 
-        # Fix #4: normalize url field; Fix #5: track document/chunk; Fix #6: dynamic quality
+        external_results = [
+            result
+            for result, raw in zip(retrieval_results, gateway_results, strict=False)
+            if _is_external_gateway_result(raw)
+        ]
+        if (
+            external_results
+            and configurable.enable_fulltext_ingestion
+            and configurable.enable_chunk_level_evidence
+        ):
+            _persist_fulltext_evidence(
+                task=task,
+                retrieval_query=retrieval_query,
+                filtered_results=external_results,
+                retrieval_status=retrieval_result.retrieval_status,
+                configurable=configurable,
+                config=config,
+                store=store,
+                retrieval_broker_trace=retrieval_broker_trace,
+                source_constraint_metadata={
+                    **source_constraint_metadata,
+                    "gateway_external_materialized": True,
+                },
+                round_number=round_number,
+            )
+
+        # Workspace chunks can be persisted directly. External gateway snippets
+        # must be materialized above before they become writer-citable evidence.
         for result in gateway_results:
             source_url = result.get("source_url") or result.get("url", "")
             is_external = source_url.startswith("http") and result.get("origin") != "workspace"
+            if (
+                is_external
+                and configurable.enable_fulltext_ingestion
+                and configurable.enable_chunk_level_evidence
+            ):
+                continue
             search_provider = (
                 result.get("provider")
                 or result.get("source_type")
@@ -1248,37 +1341,14 @@ async def _run_single_retrieval(
                     "chunk_id": result.get("chunk_id"),
                     "source_family": source_family,
                     "coverage_ids": list(task.coverage_ids) if task.coverage_ids else [],
-                    "citation_safe": result.get("citation_safe", True),
+                    "citation_safe": bool(result.get("chunk_id"))
+                    if is_external
+                    else result.get("citation_safe", True),
+                    "claim_bindable": bool(result.get("chunk_id")) or not is_external,
                     "retrieval_score": result.get("score"),
                     "search_round": round_number,
                 },
             )
-
-        # Fix #7: build broker trace and source constraint metadata
-        query_constraint = infer_query_constraint(
-            query=retrieval_query,
-            task_text=task_source_text,
-        )
-        source_constraint_metadata = {
-            "query_constraint": query_constraint.to_dict(),
-            "provider_attempts": [],
-            "fallback_used": False,
-            "provider_query": retrieval_query,
-            "query_was_truncated": False,
-            "search_errors": [],
-            "gateway_path": True,
-        }
-        retrieval_broker_trace = {
-            "task_id": task.task_id,
-            "provider": retrieval_result.provider,
-            "source_count": retrieval_result.source_count,
-            "effective_source_count": retrieval_result.effective_source_count,
-            "actual_source_families": list(dict.fromkeys(
-                str(result.get("source_family") or result.get("origin") or "local")
-                for result in gateway_results
-            )),
-            "retrieval_status": retrieval_result.retrieval_status,
-        }
 
         return retrieval_result, retrieval_broker_trace, source_constraint_metadata
 
@@ -1294,7 +1364,7 @@ async def _run_single_retrieval(
         broker = RetrievalBroker(configurable=configurable, config=config)
         broker_result = await broker.retrieve(
             RetrievalRequest(
-                run_id=str(config.get("configurable", {}).get("thread_id", "")),
+                run_id=_run_id_from_config(config),
                 task_id=task.task_id,
                 coverage_ids=list(task.coverage_ids),
                 task_type=task.task_type,
@@ -1652,12 +1722,17 @@ async def _run_dag_research_task(
 
     # --- Step 4: Compress ALL accumulated evidence ---
     task_evidence_rows = store.search_by_task(task.task_id)
+    writer_candidate_rows = task_evidence_rows
+    if configurable.enable_fulltext_ingestion and configurable.enable_chunk_level_evidence:
+        writer_candidate_rows = [
+            row for row in task_evidence_rows if _evidence_row_chunk_id(row)
+        ]
     selected_evidence, compression_result = await compress_evidence(
         configurable=configurable,
         task_id=task.task_id,
         query=task.query,
         retrieval_status=final_retrieval.retrieval_status if final_retrieval else "failed",
-        evidence_rows=task_evidence_rows,
+        evidence_rows=writer_candidate_rows,
         l1_top_k=configurable.compression_l1_top_k,
         l2_top_k=configurable.compression_l2_top_k,
         l3_top_k=configurable.compression_l3_top_k,
@@ -1677,13 +1752,14 @@ async def _run_dag_research_task(
         int(row["id"]) for row in selected_evidence if row.get("id") is not None
     ]
     selected_evidence = store.get_by_ids(selected_evidence_ids)
-    run_id = str(config.get("configurable", {}).get("thread_id", "")) or "default"
+    run_id = _run_id_from_config(config)
     chunk_compression_trace = None
     if configurable.enable_fulltext_ingestion and configurable.enable_chunk_level_evidence:
         chunk_rows_by_id = {
-            str(row["metadata"]["chunk_id"]): row
+            str(chunk_id): row
             for row in task_evidence_rows
-            if isinstance(row.get("metadata"), dict) and row["metadata"].get("chunk_id")
+            for chunk_id in [_evidence_row_chunk_id(row)]
+            if chunk_id
         }
         if chunk_rows_by_id:
             chunks = store.get_chunks(list(chunk_rows_by_id.keys()))
@@ -1701,7 +1777,7 @@ async def _run_dag_research_task(
                 ChunkScoreRecord(
                     score_id=f"LEGACY_{row['id']}",
                     run_id=run_id,
-                    chunk_id=str(row["metadata"]["chunk_id"]),
+                    chunk_id=str(_evidence_row_chunk_id(row)),
                     task_id=task.task_id,
                     relevance_score=float(row.get("relevance_score") or row.get("score") or 0.0),
                     final_score=float(row.get("score") or row.get("relevance_score") or 0.0),
@@ -3866,6 +3942,7 @@ async def final_report_generation(state: AgentState, config: RunnableConfig):
     while current_retry <= max_retries:
         try:
             claim_bound_context = ""
+            claim_support_set_payload: dict[str, Any] | None = None
             if configurable.enable_claim_evidence_outline:
                 claim_outline = build_claim_evidence_outline(
                     coverage_map=state.get("final_report_coverage_map"),
@@ -3882,6 +3959,28 @@ async def final_report_generation(state: AgentState, config: RunnableConfig):
                     claim_outline.writer_contract_summary()
                 )
                 claim_bound_context = render_claim_bound_writer_context(claim_outline)
+                claim_support_sets = build_claim_support_sets(
+                    coverage_map=state.get("final_report_coverage_map"),
+                    evidence_rows=state.get("evidence_rows"),
+                    claim_outline=claim_outline,
+                    run_id=run_id,
+                )
+                claim_support_set_payload = claim_support_sets.to_dict()
+                write_claim_support_sets(
+                    claim_support_sets,
+                    trace_dir / "claim_support_sets.json",
+                )
+                trace_payload["claim_support_sets"] = claim_support_set_payload
+                support_set_context = render_claim_support_set_writer_context(
+                    claim_support_sets
+                )
+                if support_set_context:
+                    claim_bound_context = "\n\n".join(
+                        part for part in [claim_bound_context, support_set_context] if part
+                    )
+                    writer_trace_payload["claim_support_set_summary"] = (
+                        claim_support_set_payload.get("summary")
+                    )
             findings_for_prompt = findings
             if configurable.final_report_context_budget > 0:
                 findings_budget = max(
@@ -4089,6 +4188,7 @@ async def final_report_generation(state: AgentState, config: RunnableConfig):
                     config=config,
                     coverage_trace=state.get("coverage_trace"),
                     final_report_coverage_map=state.get("final_report_coverage_map"),
+                    claim_support_sets=claim_support_set_payload,
                 )
                 final_report_content = red_blue_result.after_report
                 internal_final_report_content = final_report_content
@@ -4147,7 +4247,10 @@ async def final_report_generation(state: AgentState, config: RunnableConfig):
                     internal_final_report_content,
                     store=EvidenceStore(configurable.evidence_store_path),
                 )
-                citation_render_payload = citation_render_result.to_dict()
+                citation_render_payload = enrich_citation_render_trace_with_support_sets(
+                    citation_render_result.to_dict(),
+                    claim_support_set_payload,
+                )
                 (trace_dir / "citation_render_trace.json").write_text(
                     json.dumps(citation_render_payload, ensure_ascii=False, indent=2),
                     encoding="utf-8",
@@ -4537,6 +4640,7 @@ async def generate_final_report_standalone(
     )
 
     claim_bound_context = ""
+    claim_support_set_payload: dict[str, Any] | None = None
     if configurable.enable_claim_evidence_outline:
         claim_outline = build_claim_evidence_outline(
             coverage_map=coverage_map,
@@ -4552,6 +4656,24 @@ async def generate_final_report_standalone(
             claim_outline.writer_contract_summary()
         )
         claim_bound_context = render_claim_bound_writer_context(claim_outline)
+        claim_support_sets = build_claim_support_sets(
+            coverage_map=coverage_map,
+            evidence_rows=None,
+            claim_outline=claim_outline,
+            run_id=run_id,
+        )
+        claim_support_set_payload = claim_support_sets.to_dict()
+        write_claim_support_sets(claim_support_sets, trace_dir / "claim_support_sets.json")
+        writer_trace_payload["claim_support_set_summary"] = (
+            claim_support_set_payload.get("summary")
+        )
+        support_set_context = render_claim_support_set_writer_context(
+            claim_support_sets
+        )
+        if support_set_context:
+            claim_bound_context = "\n\n".join(
+                part for part in [claim_bound_context, support_set_context] if part
+            )
 
     if configurable.final_report_context_budget > 0:
         findings_budget = max(
@@ -4607,6 +4729,7 @@ async def generate_final_report_standalone(
             config=config,
             coverage_trace=coverage_trace,
             final_report_coverage_map=coverage_map,
+            claim_support_sets=claim_support_set_payload,
         )
         final_report_content = red_blue_result.after_report
         _copy_red_blue_trace_artifacts(
@@ -4619,7 +4742,10 @@ async def generate_final_report_standalone(
             final_report_content,
             store=EvidenceStore(configurable.evidence_store_path),
         )
-        citation_render_payload = citation_render_result.to_dict()
+        citation_render_payload = enrich_citation_render_trace_with_support_sets(
+            citation_render_result.to_dict(),
+            claim_support_set_payload,
+        )
         (trace_dir / "citation_render_trace.json").write_text(
             json.dumps(citation_render_payload, ensure_ascii=False, indent=2),
             encoding="utf-8",

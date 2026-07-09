@@ -176,6 +176,12 @@ export type RunChunkListView = {
   chunks: ChunkListItem[];
   summary: ChunkQualitySummary;
   documentCount: number;
+  pagination?: {
+    limit: number;
+    offset: number;
+    total: number;
+    hasMore: boolean;
+  } | null;
 };
 
 export type SourceHistoricalRunItem = {

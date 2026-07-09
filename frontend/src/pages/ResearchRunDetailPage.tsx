@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Archive,
   BarChart3,
@@ -15,7 +15,17 @@ import {
   Wrench,
 } from "lucide-react";
 import {
-  useResearchRunDetail,
+  useResearchRunArtifacts,
+  useResearchRunAudit,
+  useResearchRunCoverage,
+  useResearchRunDiscovery,
+  useResearchRunEvents,
+  useResearchRunEvidenceMap,
+  useResearchRunEvidenceMapSummary,
+  useResearchRunOverview,
+  useResearchRunSourceLifecycle,
+  useResearchRunSources,
+  useResearchRunTasks,
   useRunArtifactDetail,
   useRunChildren,
   useRunLineage,
@@ -144,7 +154,8 @@ function isOfficialOrAcademicSource(source: Record<string, unknown>) {
 export function ResearchRunDetailPage() {
   const { workspaceId, runId } = useParams();
   const navigate = useNavigate();
-  const query = useResearchRunDetail(workspaceId, runId);
+  const [searchParams] = useSearchParams();
+  const overviewQuery = useResearchRunOverview(workspaceId, runId);
   const rerunOptionsQuery = useRunRerunOptions(workspaceId, runId);
   const childrenQuery = useRunChildren(workspaceId, runId);
   const rerunOptionsForLineage = (rerunOptionsQuery.data ?? {}) as Record<string, unknown>;
@@ -158,39 +169,80 @@ export function ResearchRunDetailPage() {
   const [selectedCoverageRerunIds, setSelectedCoverageRerunIds] = useState<Record<string, boolean>>({});
   const [repairMessage, setRepairMessage] = useState<string | null>(null);
   const [artifactDetailId, setArtifactDetailId] = useState<string | undefined>();
+  const [sourcesOffset, setSourcesOffset] = useState(0);
+  const [discoveryOffset, setDiscoveryOffset] = useState(0);
+  const [lifecycleOffset, setLifecycleOffset] = useState(0);
+  const [loadFullEvidenceMap, setLoadFullEvidenceMap] = useState(false);
   const artifactDetailQuery = useRunArtifactDetail(workspaceId, runId, artifactDetailId);
   const genReport = useGenerateReport(workspaceId!, runId!);
   const promoteSource = usePromoteRunSource(workspaceId!, runId!);
   const promoteSourcesBatch = usePromoteRunSourcesBatch(workspaceId!, runId!);
   const createCoverageRerun = useCreateCoverageRerun(workspaceId, runId);
   const createTaskRerun = useCreateTaskRerun(workspaceId, runId);
+  const requestedTab = searchParams.get("tab");
+  const requestedChunkId = searchParams.get("chunk") || undefined;
+  const needsExecutionData = tab === "coverage" || tab === "tasks" || tab === "repair";
+  const coverageQuery = useResearchRunCoverage(workspaceId, runId, needsExecutionData);
+  const tasksQuery = useResearchRunTasks(workspaceId, runId, needsExecutionData);
+  const sourcesQuery = useResearchRunSources(workspaceId, runId, tab === "sources", 50, sourcesOffset);
+  const discoveryQuery = useResearchRunDiscovery(workspaceId, runId, tab === "discovery", 50, discoveryOffset);
+  const lifecycleQuery = useResearchRunSourceLifecycle(workspaceId, runId, tab === "lifecycle", 100, lifecycleOffset);
+  const evidenceMapSummaryQuery = useResearchRunEvidenceMapSummary(workspaceId, runId, tab === "evidence_map");
+  const evidenceMapQuery = useResearchRunEvidenceMap(workspaceId, runId, tab === "evidence_map" && loadFullEvidenceMap);
+  const auditQuery = useResearchRunAudit(workspaceId, runId, tab === "audit" || tab === "contract");
+  const eventsQuery = useResearchRunEvents(workspaceId, runId, tab === "events");
+  const artifactsQuery = useResearchRunArtifacts(workspaceId, runId, tab === "artifacts");
 
-  if (query.isLoading) return <LoadingState label="Loading research run..." />;
-  if (query.isError) return <ErrorState error={query.error} />;
+  useEffect(() => {
+    if (isRunDetailTab(requestedTab) && requestedTab !== tab) {
+      setTab(requestedTab);
+    }
+  }, [requestedTab, tab]);
 
-  const data = query.data as Record<string, unknown> | undefined;
-  const run = (data?.run ?? {}) as Record<string, unknown>;
-  const coverageItems = (data?.coverage_items ?? []) as Record<string, unknown>[];
-  const taskItems = (data?.task_items ?? []) as Record<string, unknown>[];
-  const events = (data?.events ?? []) as Record<string, unknown>[];
-  const artifacts = (data?.artifacts ?? []) as Record<string, unknown>[];
-  const audit = (data?.audit ?? {}) as Record<string, Record<string, unknown> | undefined>;
-  const reportVersions = (data?.report_versions ?? []) as Record<string, unknown>[];
-  const evidenceItems = (data?.evidence_items ?? []) as Record<string, unknown>[];
-  const verificationSummary = (data?.verification_summary ?? {}) as Record<string, unknown>;
-  const sourceItems = (data?.source_items ?? []) as Record<string, unknown>[];
-  const sourceSummary = (data?.source_summary ?? {}) as Record<string, unknown>;
-  const discoveryItems = (data?.discovery_items ?? []) as Record<string, unknown>[];
-  const discoverySummary = (data?.discovery_summary ?? {}) as Record<string, unknown>;
-  const sourceScopeEnforcement = (data?.source_scope_enforcement ?? {}) as Record<string, unknown>;
-  const sourceRouteItems = (data?.source_route_items ?? []) as Record<string, unknown>[];
-  const sourceLifecycleTimeline = (data?.source_lifecycle_timeline ?? []) as Record<string, unknown>[];
-  const claimEvidenceItems = (data?.claim_evidence_items ?? []) as Record<string, unknown>[];
-  const citationEvidenceItems = (data?.citation_evidence_items ?? []) as Record<string, unknown>[];
-  const evidenceGraph = (data?.evidence_graph ?? {}) as Record<string, unknown>;
-  const artifactContract = (data?.artifact_contract ?? null) as Record<string, unknown> | null;
-  const contractWarnings = (data?.contract_warnings ?? []) as unknown[];
-  const repairMergeSummaries = (data?.repair_merge_summaries ?? []) as Record<string, unknown>[];
+  if (overviewQuery.isLoading) return <LoadingState label="Loading research run overview..." />;
+  if (overviewQuery.isError) return <ErrorState error={overviewQuery.error} />;
+
+  const overview = overviewQuery.data as Record<string, unknown> | undefined;
+  const overviewContract = (overview?.artifact_contract ?? {}) as Record<string, unknown>;
+  const runBase = (overview?.run ?? {}) as Record<string, unknown>;
+  const run: Record<string, unknown> = {
+    ...runBase,
+    rag_profile: runBase.rag_profile ?? overviewContract.rag_profile,
+    depth: runBase.depth ?? overviewContract.depth,
+    red_blue_mode: runBase.red_blue_mode ?? overviewContract.red_blue_mode,
+  };
+  const counts = (overview?.counts ?? {}) as Record<string, unknown>;
+  const reportOverview = (overview?.report ?? {}) as Record<string, unknown>;
+  const coverageItems = arrayRecords((coverageQuery.data as Record<string, unknown> | undefined)?.coverage_items);
+  const taskItems = arrayRecords((tasksQuery.data as Record<string, unknown> | undefined)?.task_items);
+  const events = arrayRecords((eventsQuery.data as Record<string, unknown> | undefined)?.events);
+  const artifacts = arrayRecords((artifactsQuery.data as Record<string, unknown> | undefined)?.artifacts);
+  const auditData = auditQuery.data as Record<string, unknown> | undefined;
+  const audit = (auditData?.audit ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  const reportVersions = arrayRecords(reportOverview.report_versions);
+  const evidenceItems: Record<string, unknown>[] = [];
+  const verificationSummary = (overview?.verification_summary ?? {}) as Record<string, unknown>;
+  const sourcesData = sourcesQuery.data as Record<string, unknown> | undefined;
+  const sourceItems = arrayRecords(sourcesData?.source_items);
+  const sourceSummary = (sourcesData?.source_summary ?? {}) as Record<string, unknown>;
+  const discoveryData = discoveryQuery.data as Record<string, unknown> | undefined;
+  const discoveryItems = arrayRecords(discoveryData?.discovery_items);
+  const discoverySummary = (discoveryData?.discovery_summary ?? {}) as Record<string, unknown>;
+  const sourceScopeEnforcement = (discoveryData?.source_scope_enforcement ?? {}) as Record<string, unknown>;
+  const sourceRouteItems = arrayRecords(discoveryData?.source_route_items);
+  const lifecycleData = lifecycleQuery.data as Record<string, unknown> | undefined;
+  const sourceLifecycleTimeline = arrayRecords(lifecycleData?.source_lifecycle_timeline);
+  const evidenceMapData = evidenceMapQuery.data as Record<string, unknown> | undefined;
+  const claimEvidenceItems = arrayRecords(evidenceMapData?.claim_evidence_items);
+  const citationEvidenceItems = arrayRecords(evidenceMapData?.citation_evidence_items);
+  const evidenceGraph = (evidenceMapData?.evidence_graph ?? {}) as Record<string, unknown>;
+  const artifactContract = (
+    auditData?.artifact_contract
+    ?? overview?.artifact_contract
+    ?? null
+  ) as Record<string, unknown> | null;
+  const contractWarnings = (auditData?.contract_warnings ?? []) as unknown[];
+  const repairMergeSummaries: Record<string, unknown>[] = [];
   const sessionId = String(run.research_session_id ?? "");
   const snapshotId = String(run.snapshot_id ?? "");
   const savingRunSourceId = promoteSource.variables?.runSourceId;
@@ -239,10 +291,16 @@ export function ResearchRunDetailPage() {
   const selectedCoverageIds = Object.keys(selectedCoverageRerunIds).filter((id) => selectedCoverageRerunIds[id]);
   const auditEntries = Object.entries(audit).filter(([, value]) => Boolean(value));
   const isRootRun = rerunOptions.is_root !== false;
-  const evidenceGraphEdges = Number(evidenceGraph.edge_count ?? arrayRecords(evidenceGraph.edges).length);
-  const runSourceTotal = Number(sourceSummary.total ?? sourceItems.length);
-  const artifactStatus = String(artifactContract?.status ?? (artifacts.length > 0 ? "available" : "missing"));
-  const hasVerifierFindings = auditEntries.length > 0 || claimEvidenceItems.some((item) => Boolean(item.verification_status));
+  const graphEdgeRows = arrayRecords(evidenceGraph.edges);
+  const evidenceGraphEdges = Number(evidenceGraph.edge_count ?? (graphEdgeRows.length || counts.graph_edges) ?? 0);
+  const runSourceTotal = Number(sourceSummary.total ?? counts.sources ?? sourceItems.length);
+  const artifactStatus = String(artifactContract?.status ?? (Number(counts.artifacts ?? 0) > 0 ? "available" : "missing"));
+  const hasVerifierFindings = auditEntries.length > 0 || Number(counts.claims ?? 0) > 0 || claimEvidenceItems.some((item) => Boolean(item.verification_status));
+  const repairQueryState = {
+    isLoading: coverageQuery.isLoading || tasksQuery.isLoading,
+    isError: coverageQuery.isError || tasksQuery.isError,
+    error: coverageQuery.error || tasksQuery.error,
+  };
 
   const saveRunSource = async (source: Record<string, unknown>) => {
     const runSourceId = String(source.run_source_id ?? "");
@@ -346,16 +404,16 @@ export function ResearchRunDetailPage() {
         sessionId={sessionId}
         snapshotId={snapshotId}
         isRootRun={isRootRun}
-        coverageCount={coverageItems.length}
-        taskCount={taskItems.length}
+        coverageCount={Number(counts.coverage_items ?? coverageItems.length)}
+        taskCount={Number(counts.task_items ?? taskItems.length)}
         runSourceTotal={runSourceTotal}
-        claimCount={claimEvidenceItems.length}
-        citationCount={citationEvidenceItems.length}
-        evidenceGraphEdges={evidenceGraphEdges}
+        claimCount={Number(counts.claims ?? claimEvidenceItems.length)}
+        citationCount={Number(counts.citations ?? citationEvidenceItems.length)}
+        evidenceGraphEdges={Number(counts.graph_edges ?? evidenceGraphEdges)}
         artifactStatus={artifactStatus}
-        artifactCount={artifacts.length}
+        artifactCount={Number(counts.artifacts ?? artifacts.length)}
         hasVerifierFindings={hasVerifierFindings}
-        auditPanelCount={auditEntries.length}
+        auditPanelCount={Number(counts.audit_panels ?? auditEntries.length)}
         verificationSummary={verificationSummary}
         onGenerateReport={() => genReport.mutate()}
         isGeneratingReport={genReport.isPending}
@@ -377,47 +435,54 @@ export function ResearchRunDetailPage() {
 
       <div>
         {tab === "coverage" && (
-          <RunCoveragePanel coverageItems={coverageItems} />
+          <TabQueryState query={coverageQuery} label="Loading coverage...">
+            <RunCoveragePanel coverageItems={coverageItems} />
+          </TabQueryState>
         )}
 
         {tab === "tasks" && (
-          <RunTaskPanel
-            taskItems={taskItems}
-            availableTaskIds={availableTaskIds}
-            isTaskRerunPending={createTaskRerun.isPending}
-            onStartTaskRerun={(taskIds) => void startTaskRerun(taskIds)}
-          />
+          <TabQueryState query={tasksQuery} label="Loading DAG tasks...">
+            <RunTaskPanel
+              taskItems={taskItems}
+              availableTaskIds={availableTaskIds}
+              isTaskRerunPending={createTaskRerun.isPending}
+              onStartTaskRerun={(taskIds) => void startTaskRerun(taskIds)}
+            />
+          </TabQueryState>
         )}
 
         {tab === "repair" && (
-          <RunDetailRepairPanel
-            workspaceId={workspaceId}
-            runId={runId}
-            coverageItems={coverageItems}
-            taskItems={taskItems}
-            availableCoverageIds={availableCoverageIds}
-            availableTaskIds={availableTaskIds}
-            selectedCoverageRerunIds={selectedCoverageRerunIds}
-            selectedCoverageIds={selectedCoverageIds}
-            isRerunOptionsLoading={rerunOptionsQuery.isLoading}
-            isCoverageRerunPending={createCoverageRerun.isPending}
-            isTaskRerunPending={createTaskRerun.isPending}
-            repairMessage={repairMessage}
-            repairMergeSummaries={repairMergeSummaries}
-            isRootRun={isRootRun}
-            lineage={lineage}
-            children={children}
-            isChildrenLoading={childrenQuery.isLoading}
-            onToggleCoverage={(coverageId, checked) => setSelectedCoverageRerunIds((current) => ({
-              ...current,
-              [coverageId]: checked,
-            }))}
-            onStartCoverageRerun={(coverageIds) => void startCoverageRerun(coverageIds)}
-            onStartTaskRerun={(taskIds) => void startTaskRerun(taskIds)}
-          />
+          <TabQueryState query={repairQueryState} label="Loading repair data...">
+            <RunDetailRepairPanel
+              workspaceId={workspaceId}
+              runId={runId}
+              coverageItems={coverageItems}
+              taskItems={taskItems}
+              availableCoverageIds={availableCoverageIds}
+              availableTaskIds={availableTaskIds}
+              selectedCoverageRerunIds={selectedCoverageRerunIds}
+              selectedCoverageIds={selectedCoverageIds}
+              isRerunOptionsLoading={rerunOptionsQuery.isLoading}
+              isCoverageRerunPending={createCoverageRerun.isPending}
+              isTaskRerunPending={createTaskRerun.isPending}
+              repairMessage={repairMessage}
+              repairMergeSummaries={repairMergeSummaries}
+              isRootRun={isRootRun}
+              lineage={lineage}
+              children={children}
+              isChildrenLoading={childrenQuery.isLoading}
+              onToggleCoverage={(coverageId, checked) => setSelectedCoverageRerunIds((current) => ({
+                ...current,
+                [coverageId]: checked,
+              }))}
+              onStartCoverageRerun={(coverageIds) => void startCoverageRerun(coverageIds)}
+              onStartTaskRerun={(taskIds) => void startTaskRerun(taskIds)}
+            />
+          </TabQueryState>
         )}
 
         {tab === "contract" && (
+          <TabQueryState query={auditQuery} label="Loading run contract...">
           <div className="space-y-4">
             <section className="agentx-panel">
               <div className="agentx-panel-header px-4 py-3">
@@ -525,94 +590,127 @@ export function ResearchRunDetailPage() {
               </div>
             </section>
           </div>
+          </TabQueryState>
         )}
 
         {tab === "events" && (
-          <div className="agentx-panel">
-            <ProcessLogDrawer
-              events={events.map(normalizeRunEvent)}
-              emptyLabel="No research run events recorded yet."
-            />
-          </div>
+          <TabQueryState query={eventsQuery} label="Loading run events...">
+            <div className="agentx-panel">
+              <ProcessLogDrawer
+                events={events.map(normalizeRunEvent)}
+                emptyLabel="No research run events recorded yet."
+              />
+            </div>
+          </TabQueryState>
         )}
 
         {tab === "artifacts" && (
-          <div className="agentx-panel">
-            <table className="agentx-table text-left text-sm">
-              <thead><tr><th className="px-4 py-3">Type</th><th className="px-4 py-3">ID</th><th className="px-4 py-3">Created</th></tr></thead>
-              <tbody>
-                {artifacts.length === 0 && <tr><td colSpan={3} className="px-4 py-6 text-center text-[var(--agentx-ink-muted)]">No artifacts yet.</td></tr>}
-                {artifacts.map((a: Record<string, unknown>) => (
-                  <tr
-                    key={String(a.artifact_id)}
-                    className="cursor-pointer"
-                    onClick={() => setArtifactDetailId(String(a.artifact_id))}
-                  >
-                    <td className="px-4 py-3 font-medium">{String(a.artifact_type)}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{String(a.artifact_id).slice(0, 16)}...</td>
-                    <td className="px-4 py-3 text-xs text-[var(--agentx-ink-muted)]">{String(a.created_at ?? "").slice(0, 10)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <TabQueryState query={artifactsQuery} label="Loading artifacts...">
+            <div className="agentx-panel">
+              <table className="agentx-table text-left text-sm">
+                <thead><tr><th className="px-4 py-3">Type</th><th className="px-4 py-3">ID</th><th className="px-4 py-3">Created</th></tr></thead>
+                <tbody>
+                  {artifacts.length === 0 && <tr><td colSpan={3} className="px-4 py-6 text-center text-[var(--agentx-ink-muted)]">No artifacts yet.</td></tr>}
+                  {artifacts.map((a: Record<string, unknown>) => (
+                    <tr
+                      key={String(a.artifact_id)}
+                      className="cursor-pointer"
+                      onClick={() => setArtifactDetailId(String(a.artifact_id))}
+                    >
+                      <td className="px-4 py-3 font-medium">{String(a.artifact_type)}</td>
+                      <td className="px-4 py-3 font-mono text-xs">{String(a.artifact_id).slice(0, 16)}...</td>
+                      <td className="px-4 py-3 text-xs text-[var(--agentx-ink-muted)]">{String(a.created_at ?? "").slice(0, 10)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </TabQueryState>
         )}
 
         {tab === "audit" && (
-          <AuditPanel audit={audit} title="Run Audit" />
+          <TabQueryState query={auditQuery} label="Loading run audit...">
+            <AuditPanel audit={audit} title="Run Audit" />
+          </TabQueryState>
         )}
 
         {tab === "discovery" && (
-          <RunDiscoveryPanel
-            discoveryItems={discoveryItems}
-            discoverySummary={discoverySummary}
-            sourceScopeEnforcement={sourceScopeEnforcement}
-            sourceRouteItems={sourceRouteItems}
-          />
+          <TabQueryState query={discoveryQuery} label="Loading discovered sources...">
+            <RunDiscoveryPanel
+              discoveryItems={discoveryItems}
+              discoverySummary={discoverySummary}
+              sourceScopeEnforcement={sourceScopeEnforcement}
+              sourceRouteItems={sourceRouteItems}
+              pagination={(discoveryData?.pagination ?? null) as Record<string, unknown> | null}
+              onPageChange={setDiscoveryOffset}
+            />
+          </TabQueryState>
         )}
 
         {tab === "lifecycle" && (
-          <RunSourceLifecyclePanel items={sourceLifecycleTimeline} />
+          <TabQueryState query={lifecycleQuery} label="Loading source lifecycle...">
+            <RunSourceLifecyclePanel
+              items={sourceLifecycleTimeline}
+              pagination={(lifecycleData?.pagination ?? null) as Record<string, unknown> | null}
+              onPageChange={setLifecycleOffset}
+            />
+          </TabQueryState>
         )}
 
         {tab === "sources" && (
-          <RunSourcesPanel
-            sourceItems={sourceItems}
-            sourceSummary={sourceSummary}
-            selectedRunSourceIds={selectedRunSourceIds}
-            selectedSourceIds={selectedSourceIds}
-            promotionMessages={promotionMessages}
-            batchSaving={batchSaving}
-            savingRunSourceId={savingRunSourceId}
-            isSavingRunSource={promoteSource.isPending}
-            citedPromotableCount={citedPromotableCount}
-            officialAcademicPromotableCount={officialAcademicPromotableCount}
-            citationSafePromotableCount={citationSafePromotableCount}
-            verifiedPromotableCount={verifiedPromotableCount}
-            onToggleSource={(sourceId, checked) => {
-              setSelectedRunSourceIds((current) => ({
-                ...current,
-                [sourceId]: checked,
-              }));
-            }}
-            onSaveSource={(source) => void saveRunSource(source)}
-            onSaveBatch={(mode, runSourceIds) => void saveRunSourcesBatch(mode, runSourceIds)}
-          />
+          <TabQueryState query={sourcesQuery} label="Loading run sources...">
+            <RunSourcesPanel
+              sourceItems={sourceItems}
+              sourceSummary={sourceSummary}
+              selectedRunSourceIds={selectedRunSourceIds}
+              selectedSourceIds={selectedSourceIds}
+              promotionMessages={promotionMessages}
+              batchSaving={batchSaving}
+              savingRunSourceId={savingRunSourceId}
+              isSavingRunSource={promoteSource.isPending}
+              citedPromotableCount={citedPromotableCount}
+              officialAcademicPromotableCount={officialAcademicPromotableCount}
+              citationSafePromotableCount={citationSafePromotableCount}
+              verifiedPromotableCount={verifiedPromotableCount}
+              pagination={(sourcesData?.pagination ?? null) as Record<string, unknown> | null}
+              onPageChange={setSourcesOffset}
+              onToggleSource={(sourceId, checked) => {
+                setSelectedRunSourceIds((current) => ({
+                  ...current,
+                  [sourceId]: checked,
+                }));
+              }}
+              onSaveSource={(source) => void saveRunSource(source)}
+              onSaveBatch={(mode, runSourceIds) => void saveRunSourcesBatch(mode, runSourceIds)}
+            />
+          </TabQueryState>
         )}
 
         {tab === "evidence_map" && (
-          <RunEvidenceGraphPanel
-            graph={evidenceGraph}
-            sourceItems={sourceItems}
-            claimEvidenceItems={claimEvidenceItems}
-            citationEvidenceItems={citationEvidenceItems}
-          />
+          loadFullEvidenceMap ? (
+            <TabQueryState query={evidenceMapQuery} label="Loading full evidence map...">
+              <RunEvidenceGraphPanel
+                graph={evidenceGraph}
+                sourceItems={arrayRecords(evidenceMapData?.source_items)}
+                claimEvidenceItems={claimEvidenceItems}
+                citationEvidenceItems={citationEvidenceItems}
+              />
+            </TabQueryState>
+          ) : (
+            <TabQueryState query={evidenceMapSummaryQuery} label="Loading evidence map summary...">
+              <EvidenceMapSummaryPanel
+                summary={(evidenceMapSummaryQuery.data ?? {}) as Record<string, unknown>}
+                onLoadFull={() => setLoadFullEvidenceMap(true)}
+              />
+            </TabQueryState>
+          )
         )}
 
         {tab === "evidence" && (
           <RunEvidenceChunksPanel
             workspaceId={workspaceId}
             runId={runId}
+            focusChunkId={requestedChunkId}
             legacyEvidenceItems={evidenceItems}
             onOpenEvidence={(ref) => openEvidence(workspaceId!, { kind: "global_evidence_ref", ref })}
           />
@@ -627,6 +725,10 @@ export function ResearchRunDetailPage() {
       ) : null}
     </div>
   );
+}
+
+function isRunDetailTab(value: string | null): value is RunDetailTab {
+  return RUN_DETAIL_TAB_GROUPS.some((group) => group.tabs.some((tab) => tab.id === value));
 }
 
 function RunDetailSectionNav({
@@ -676,6 +778,58 @@ function RunDetailSectionNav({
         ))}
       </div>
     </nav>
+  );
+}
+
+function TabQueryState({
+  query,
+  label,
+  children,
+}: {
+  query: { isLoading: boolean; isError: boolean; error: unknown };
+  label: string;
+  children: ReactNode;
+}) {
+  if (query.isLoading) return <LoadingState label={label} />;
+  if (query.isError) return <ErrorState error={query.error} />;
+  return <>{children}</>;
+}
+
+function EvidenceMapSummaryPanel({
+  summary,
+  onLoadFull,
+}: {
+  summary: Record<string, unknown>;
+  onLoadFull: () => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <section className="agentx-panel p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--agentx-ink)]">Evidence Map Summary</h2>
+            <p className="mt-1 text-xs text-[var(--agentx-ink-muted)]">
+              Lightweight evidence graph counts. Load the full graph only when you need claim/citation-level inspection.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onLoadFull}
+            className="rounded-md border border-[var(--agentx-primary)] bg-[var(--agentx-primary)] px-3 py-2 text-sm font-medium text-white hover:brightness-95"
+          >
+            Load full evidence map
+          </button>
+        </div>
+      </section>
+      <div className="grid gap-3 md:grid-cols-6">
+        <SourceMetric label="Sources" value={summary.source_count ?? 0} />
+        <SourceMetric label="Documents" value={summary.document_count ?? 0} />
+        <SourceMetric label="Chunks" value={summary.chunk_count ?? 0} />
+        <SourceMetric label="Claims" value={summary.claim_count ?? 0} />
+        <SourceMetric label="Citations" value={summary.citation_count ?? 0} />
+        <SourceMetric label="Edge Estimate" value={summary.edge_count_estimate ?? 0} />
+      </div>
+    </div>
   );
 }
 

@@ -413,7 +413,25 @@ class ReportGenerationService:
             for row in rows:
                 row_keys = row.keys()
                 evidence_id = str(row["id"])
-                chunk_id = str(row["chunk_id"] if "chunk_id" in row_keys else "")
+                metadata_raw = row["metadata"] if "metadata" in row_keys else None
+                metadata: dict[str, Any] = {}
+                if metadata_raw:
+                    try:
+                        metadata = json.loads(metadata_raw) if isinstance(metadata_raw, str) else dict(metadata_raw)
+                    except (json.JSONDecodeError, TypeError):
+                        metadata = {}
+
+                citation_anchor = metadata.get("citation_anchor")
+                if not isinstance(citation_anchor, dict):
+                    citation_anchor = {}
+                chunk_id = str(
+                    row["chunk_id"]
+                    if "chunk_id" in row_keys and row["chunk_id"]
+                    else metadata.get("chunk_id")
+                    or metadata.get("citation_chunk_id")
+                    or citation_anchor.get("chunk_id")
+                    or ""
+                ).strip()
                 text_snapshot = (
                     str(row["chunk_text"] if "chunk_text" in row_keys
                         else row["summary"] if "summary" in row_keys else "")
@@ -426,22 +444,50 @@ class ReportGenerationService:
                 search_provider = str(row["search_provider"]) if "search_provider" in row_keys else "unknown"
                 is_external = int(row["is_external_source"]) if "is_external_source" in row_keys else 0
 
-                metadata_raw = row["metadata"] if "metadata" in row_keys else None
-                metadata: dict[str, Any] = {}
-                if metadata_raw:
-                    try:
-                        metadata = json.loads(metadata_raw) if isinstance(metadata_raw, str) else dict(metadata_raw)
-                    except (json.JSONDecodeError, TypeError):
-                        metadata = {}
-
                 origin = metadata.get("origin", "")
                 source_family = metadata.get("source_family", "")
-                document_id = str(row["document_id"]) if "document_id" in row_keys else metadata.get("document_id", "")
+                document_id = str(
+                    row["document_id"]
+                    if "document_id" in row_keys and row["document_id"]
+                    else metadata.get("document_id")
+                    or citation_anchor.get("document_id")
+                    or ""
+                ).strip()
                 workspace_source_id = metadata.get("workspace_source_id", "")
+                source_url = str(row["source_url"] if "source_url" in row_keys else "").strip()
+                title = str(row["title"] if "title" in row_keys else "").strip()
+                coverage_ids = metadata.get("coverage_ids")
+                if not isinstance(coverage_ids, list):
+                    coverage_ids = []
+                selected_for_writer = bool(
+                    row["selected_for_writer"]
+                    if "selected_for_writer" in row_keys
+                    else metadata.get("selected_for_writer", False)
+                )
+                citation_safe = metadata.get("citation_safe")
+                if citation_safe is None:
+                    citation_safe = bool(chunk_id)
+                claim_bindable = metadata.get("claim_bindable")
+                if claim_bindable is None:
+                    claim_bindable = bool(chunk_id) or not bool(is_external)
+                source_refs = []
+                if source_url or title or document_id:
+                    source_refs.append(
+                        {
+                            "url": source_url or citation_anchor.get("url"),
+                            "title": title or citation_anchor.get("title"),
+                            "source_family": source_family,
+                            "source_type": source_family or search_provider,
+                            "provider": search_provider,
+                            "document_id": document_id,
+                            "workspace_source_id": workspace_source_id,
+                        }
+                    )
 
                 entry = {
                     "evidence_id": evidence_id,
                     "global_ref": global_ref,
+                    "global_evidence_ref": global_ref,
                     "source_run_id": src.research_run_id,
                     "attempt_id": src.attempt_id,
                     "chunk_id": chunk_id,
@@ -449,13 +495,22 @@ class ReportGenerationService:
                     "text_snapshot": text_snapshot[:500],
                     "score": 0.0,
                     "citation_index": None,
-                    "coverage_item_keys": [],
+                    "coverage_item_keys": [str(item) for item in coverage_ids if str(item)],
                     "search_provider": search_provider,
                     "is_external_source": is_external,
                     "origin": origin,
                     "source_family": source_family,
                     "workspace_source_id": workspace_source_id,
-                    "title": str(row["title"]) if "title" in row_keys else "",
+                    "title": title,
+                    "source_url": source_url,
+                    "source_refs": source_refs,
+                    "citation_anchor": citation_anchor,
+                    "selected_for_writer": selected_for_writer,
+                    "citation_safe": bool(citation_safe),
+                    "claim_bindable": bool(claim_bindable),
+                    "selected_stage": str(row["selected_stage"] if "selected_stage" in row_keys else ""),
+                    "evidence_quality": str(row["evidence_quality"] if "evidence_quality" in row_keys else ""),
+                    "retrieval_status": str(row["retrieval_status"] if "retrieval_status" in row_keys else ""),
                 }
 
                 if workspace_only and is_external:
@@ -611,6 +666,15 @@ class ReportGenerationService:
                 return "child"
             return "parent"
 
+        def _is_formal_citation_entry(entry: dict | None) -> bool:
+            if not entry:
+                return False
+            if entry.get("citation_safe") is False:
+                return False
+            if entry.get("claim_bindable") is False:
+                return False
+            return bool(entry.get("chunk_id") or entry.get("document_id"))
+
         # Extract citation refs from report text
         citations: list[CompositeReportCitation] = []
         seen_refs: set[str] = set()
@@ -619,8 +683,10 @@ class ReportGenerationService:
             full_ref = f"evref://{ref_suffix}"
             if full_ref in seen_refs:
                 continue
-            seen_refs.add(full_ref)
             entry = evidence_index.get(full_ref, {})
+            if not _is_formal_citation_entry(entry):
+                continue
+            seen_refs.add(full_ref)
             citations.append(CompositeReportCitation(
                 marker=f"[C{len(citations)+1}]",
                 global_evidence_ref=full_ref,
@@ -630,11 +696,13 @@ class ReportGenerationService:
 
         # If no evref:// found in text, build from evidence index (best-effort)
         if not citations:
-            for i, (ref, entry) in enumerate(evidence_index.items()):
-                if i >= 30:
+            for ref, entry in evidence_index.items():
+                if len(citations) >= 30:
                     break
+                if not _is_formal_citation_entry(entry):
+                    continue
                 citations.append(CompositeReportCitation(
-                    marker=f"[C{i+1}]",
+                    marker=f"[C{len(citations)+1}]",
                     global_evidence_ref=ref,
                     coverage_id=entry.get("coverage_item_keys", [None])[0] if entry.get("coverage_item_keys") else None,
                     source_run_role=_role(entry),

@@ -40,6 +40,7 @@ def write_snippet_fallback_to_store(
         "evidence_source": "search_snippet",
         "evidence_level": 1,
         "claim_bindable": False,
+        "citation_safe": False,
         "is_snippet_fallback": True,
         "source_provider": search_provider,
     }

@@ -348,6 +348,7 @@ export function mapSourceChunks(raw: unknown): SourceChunkListView {
 
 export function mapRunChunks(raw: unknown): RunChunkListView {
   const data = record(raw);
+  const pagination = record(data.pagination);
   return {
     workspaceId: text(data.workspace_id || data.workspaceId),
     runId: text(data.run_id || data.runId),
@@ -356,6 +357,12 @@ export function mapRunChunks(raw: unknown): RunChunkListView {
     chunks: records(data.chunks).map(mapChunkListItem),
     summary: mapChunkQualitySummary(data.summary),
     documentCount: numberValue(data.document_count ?? data.documentCount),
+    pagination: Object.keys(pagination).length ? {
+      limit: numberValue(pagination.limit),
+      offset: numberValue(pagination.offset),
+      total: numberValue(pagination.total),
+      hasMore: booleanValue(pagination.has_more ?? pagination.hasMore),
+    } : null,
   };
 }
 

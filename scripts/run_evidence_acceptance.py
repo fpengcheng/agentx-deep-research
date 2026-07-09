@@ -17,6 +17,8 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from open_deep_research.configuration import Configuration
 from open_deep_research.deep_researcher import deep_researcher_builder
+from open_deep_research_app.model_routes.resolver import resolve_model_matrix
+from open_deep_research_app.workspace.domain.settings import WorkspaceModelMatrix
 
 DEFAULT_QUESTION = (
     "请调研 2025 年 AI 编码代理（AI coding agents）在软件工程团队中的主要落地场景、"
@@ -46,6 +48,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--model",
         default="deepseek:deepseek-v4-flash",
+    )
+    parser.add_argument(
+        "--rag-profile",
+        default="dag_fulltext_claim_bound_verified",
+        help=(
+            "RAG profile used for acceptance. Defaults to the verified full-text "
+            "claim-bound profile so the run exercises chunk-level evidence."
+        ),
     )
     parser.add_argument(
         "--embedding-provider",
@@ -83,6 +93,64 @@ def load_json(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def acceptance_depth_for_profile(rag_profile: str) -> str:
+    if rag_profile == "dag_fulltext_claim_bound_verified":
+        return "verified_full"
+    return "deep"
+
+
+def write_acceptance_config_artifacts(
+    *,
+    trace_dir: Path,
+    args: argparse.Namespace,
+    search_provider_chain: list[str],
+    resolved_configuration: Configuration,
+) -> None:
+    model_matrix, resolved_model_matrix = resolve_model_matrix(
+        WorkspaceModelMatrix(base_model=args.model)
+    )
+    canonical_effective_config = {
+        "agentx_capability_version": "agentx_acceptance_v1",
+        "depth": acceptance_depth_for_profile(args.rag_profile),
+        "review_mode": "auto",
+        "source_scope": "web_for_gaps",
+        "rag_profile": resolved_configuration.rag_profile,
+        "red_blue_enabled": resolved_configuration.red_blue_enabled,
+        "red_blue_mode": resolved_configuration.red_blue_mode,
+        "red_blue_enable_active_search": resolved_configuration.red_blue_enable_active_search,
+        "red_blue_enable_iterative_retrieval": resolved_configuration.red_blue_enable_iterative_retrieval,
+        "red_blue_active_search_write_back": resolved_configuration.red_blue_active_search_write_back,
+        "allow_external_search": True,
+        "search_api": str(
+            getattr(
+                resolved_configuration.search_api,
+                "value",
+                resolved_configuration.search_api,
+            )
+        ),
+        "search_provider_chain": search_provider_chain,
+        "embedding_provider": resolved_configuration.embedding_provider,
+        "embedding_model": resolved_configuration.embedding_model,
+        "embedding_base_url": args.embedding_base_url,
+        "model_matrix": model_matrix,
+        "runtime_budgets": {
+            "max_dag_tasks": resolved_configuration.max_dag_tasks,
+            "max_dag_concurrency": resolved_configuration.max_dag_concurrency,
+            "max_task_retries": resolved_configuration.max_task_retries,
+        },
+    }
+    write_json(trace_dir / "canonical_effective_config.json", canonical_effective_config)
+    write_json(
+        trace_dir / "resolved_model_matrix.json",
+        {"resolved_model_matrix": resolved_model_matrix},
+    )
 
 
 def load_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -213,6 +281,25 @@ def fetch_one_evidence_row(db_path: Path) -> dict[str, Any] | None:
         connection.close()
 
 
+def count_table_rows(db_path: Path, table: str) -> int:
+    """Count rows when a table exists, returning zero otherwise."""
+
+    if not db_path.exists():
+        return 0
+    connection = sqlite3.connect(db_path)
+    try:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (table,),
+        ).fetchone()
+        if not exists:
+            return 0
+        cursor = connection.execute(f"SELECT COUNT(*) FROM {table}")
+        return int(cursor.fetchone()[0])
+    finally:
+        connection.close()
+
+
 def reset_path(path: Path) -> None:
     """Remove a file or directory so the acceptance run starts cleanly."""
 
@@ -260,7 +347,9 @@ async def main() -> None:
     evidence_db_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Intentionally inject conflicting env values to prove runnable-config priority.
+    os.environ["SEARCH_API"] = "duckduckgo"
     os.environ["SEARCH_PROVIDER"] = "duckduckgo"
+    os.environ["SEARCH_PROVIDER_CHAIN"] = "duckduckgo"
     os.environ["SEARCH_PROVIDER_FALLBACKS"] = "duckduckgo"
     os.environ["ENABLE_DAG_RESEARCH_PLANNING"] = "false"
     os.environ["EVIDENCE_DB_PATH"] = str(conflicting_db_path)
@@ -268,13 +357,16 @@ async def main() -> None:
     os.environ["EMBEDDING_MODEL"] = "env-override-should-not-win"
 
     graph = deep_researcher_builder.compile(checkpointer=MemorySaver())
+    thread_id = f"evidence-acceptance-{uuid.uuid4()}"
+    search_provider_chain = [args.provider, *fallbacks]
     config = {
         "configurable": {
-            "thread_id": f"evidence-acceptance-{uuid.uuid4()}",
+            "thread_id": thread_id,
+            "rag_profile": args.rag_profile,
             "allow_clarification": False,
             "enable_dag_research_planning": True,
-            "search_provider": args.provider,
-            "search_provider_fallbacks": fallbacks,
+            "search_api": args.provider,
+            "search_provider_chain": search_provider_chain,
             "embedding_provider": args.embedding_provider,
             "embedding_model": args.embedding_model,
             "embedding_base_url": args.embedding_base_url,
@@ -300,6 +392,12 @@ async def main() -> None:
         }
     }
     resolved_configuration = Configuration.from_runnable_config(config)
+    write_acceptance_config_artifacts(
+        trace_dir=trace_dir,
+        args=args,
+        search_provider_chain=search_provider_chain,
+        resolved_configuration=resolved_configuration,
+    )
 
     final_state = await graph.ainvoke(
         {"messages": [{"role": "user", "content": question}]},
@@ -309,6 +407,9 @@ async def main() -> None:
     retrieval_trace = load_json(trace_dir / "retrieval_trace.json", [])
     compression_trace = load_json(trace_dir / "compression_trace.json", [])
     evidence_summary = load_json(trace_dir / "evidence_summary.json", {})
+    claim_support_sets = load_json(trace_dir / "claim_support_sets.json", {})
+    citation_render_trace = load_json(trace_dir / "citation_render_trace.json", {})
+    writer_trace = load_json(trace_dir / "writer_trace.json", {})
     final_report_input_path = trace_dir / "final_report_input_findings.md"
     final_report_input = (
         final_report_input_path.read_text(encoding="utf-8")
@@ -320,6 +421,9 @@ async def main() -> None:
     evidence_count = count_sqlite_rows(evidence_db_path, "evidence")
     retrieval_runs_count = count_sqlite_rows(evidence_db_path, "retrieval_runs")
     compression_runs_count = count_sqlite_rows(evidence_db_path, "compression_runs")
+    document_count = count_table_rows(evidence_db_path, "documents")
+    evidence_chunk_count = count_table_rows(evidence_db_path, "evidence_chunks")
+    chunk_embedding_count = count_table_rows(evidence_db_path, "chunk_embeddings")
     selected_for_writer_count = count_selected_for_writer(evidence_db_path)
     quality_counts = fetch_quality_counts(evidence_db_path)
     first_evidence_row = fetch_one_evidence_row(evidence_db_path)
@@ -347,6 +451,7 @@ async def main() -> None:
             output.get("search_provider")
             for output in dag_task_outputs.values()
             if output.get("search_provider")
+            and output.get("search_provider") != "internal_synthesis"
         }
     )
     fallback_used_tasks = [
@@ -387,24 +492,76 @@ async def main() -> None:
         marker in final_report_input
         for marker in ("Relevance score:", "MMR score:")
     )
+    raw_support_sets = (
+        claim_support_sets.get("support_sets")
+        if isinstance(claim_support_sets, dict)
+        else None
+    )
+    support_sets = [item for item in raw_support_sets or [] if isinstance(item, dict)]
+    claim_support_summary = (
+        claim_support_sets.get("summary")
+        if isinstance(claim_support_sets, dict)
+        else {}
+    )
+    support_sets_with_primary = [
+        item
+        for item in support_sets
+        if item.get("primary_evidence") or item.get("primary_chunk_ids")
+    ]
+    support_sets_with_supporting = [
+        item
+        for item in support_sets
+        if item.get("supporting_evidence") or item.get("supporting_chunk_ids")
+    ]
+    citation_refs = (
+        citation_render_trace.get("references")
+        if isinstance(citation_render_trace, dict)
+        else None
+    )
+    citation_refs = [item for item in citation_refs or [] if isinstance(item, dict)]
+    citation_refs_with_support_sets = [
+        item
+        for item in citation_refs
+        if item.get("support_set_ids") or item.get("claim_ids")
+    ]
+    resolved_search_api = getattr(
+        resolved_configuration.search_api,
+        "value",
+        str(resolved_configuration.search_api),
+    )
 
     summary = {
         "test_name": "evidence_acceptance",
+        "run_id": thread_id,
         "question": question,
         "question_id": question_metadata.get("id"),
         "question_source": question_metadata.get("source"),
         "question_topic": question_metadata.get("topic"),
         "question_language": question_metadata.get("language"),
         "question_catalog": question_metadata.get("catalog_path"),
-        "resolved_search_provider": resolved_configuration.search_provider,
-        "resolved_search_provider_fallbacks": resolved_configuration.search_provider_fallbacks,
+        "rag_profile": args.rag_profile,
+        "resolved_rag_profile": resolved_configuration.rag_profile,
+        "resolved_search_provider": resolved_search_api,
+        "resolved_search_provider_chain": resolved_configuration.search_provider_chain,
         "resolved_enable_dag_research_planning": resolved_configuration.enable_dag_research_planning,
+        "resolved_enable_fulltext_ingestion": resolved_configuration.enable_fulltext_ingestion,
+        "resolved_enable_chunk_level_evidence": resolved_configuration.enable_chunk_level_evidence,
+        "resolved_enable_claim_evidence_outline": resolved_configuration.enable_claim_evidence_outline,
+        "resolved_enable_claim_bound_writer": resolved_configuration.enable_claim_bound_writer,
+        "resolved_enable_citation_render_trace": resolved_configuration.enable_citation_render_trace,
         "resolved_evidence_store_path": resolved_configuration.evidence_store_path,
         "resolved_embedding_provider": resolved_configuration.embedding_provider,
         "resolved_embedding_model": resolved_configuration.embedding_model,
         "config_priority_ok": (
-            resolved_configuration.search_provider == args.provider
+            resolved_configuration.rag_profile == args.rag_profile
+            and resolved_search_api == args.provider
+            and resolved_configuration.search_provider_chain == search_provider_chain
             and resolved_configuration.enable_dag_research_planning is True
+            and resolved_configuration.enable_fulltext_ingestion is True
+            and resolved_configuration.enable_chunk_level_evidence is True
+            and resolved_configuration.enable_claim_evidence_outline is True
+            and resolved_configuration.enable_claim_bound_writer is True
+            and resolved_configuration.enable_citation_render_trace is True
             and resolved_configuration.evidence_store_path == str(evidence_db_path)
             and resolved_configuration.embedding_provider == args.embedding_provider
             and resolved_configuration.embedding_model == args.embedding_model
@@ -416,6 +573,9 @@ async def main() -> None:
         "evidence_summary_exists": bool(evidence_summary),
         "evidence_db_exists": evidence_db_path.exists(),
         "evidence_count": evidence_count,
+        "document_count": document_count,
+        "evidence_chunk_count": evidence_chunk_count,
+        "chunk_embedding_count": chunk_embedding_count,
         "retrieval_runs_count": retrieval_runs_count,
         "compression_runs_count": compression_runs_count,
         "selected_for_writer_count": selected_for_writer_count,
@@ -456,6 +616,18 @@ async def main() -> None:
             and artifact_payload.get("compression_trace") is not None
             and artifact_payload.get("evidence_summary") is not None
         ),
+        "claim_support_sets_exists": bool(claim_support_sets),
+        "claim_support_set_summary": claim_support_summary,
+        "claim_support_set_count": len(support_sets),
+        "support_sets_with_primary_count": len(support_sets_with_primary),
+        "support_sets_with_supporting_count": len(support_sets_with_supporting),
+        "writer_trace_has_claim_support_summary": bool(
+            isinstance(writer_trace, dict)
+            and writer_trace.get("claim_support_set_summary")
+        ),
+        "citation_render_trace_exists": bool(citation_render_trace),
+        "citation_reference_count": len(citation_refs),
+        "citation_refs_with_support_sets_count": len(citation_refs_with_support_sets),
         "artifact_path": artifact_payload.get("_artifact_path") if artifact_payload else None,
         "search_provider": args.provider,
         "embedding_provider": args.embedding_provider,
@@ -472,6 +644,9 @@ async def main() -> None:
             summary["evidence_summary_exists"],
             summary["evidence_db_exists"],
             summary["evidence_count"] > 0,
+            summary["document_count"] > 0,
+            summary["evidence_chunk_count"] > 0,
+            summary["chunk_embedding_count"] > 0,
             summary["retrieval_runs_count"] > 0,
             summary["compression_runs_count"] > 0,
             summary["selected_for_writer_count"] > 0,
@@ -488,6 +663,13 @@ async def main() -> None:
             summary["final_report_used_dag_context"] is True,
             summary["final_report_input_source"] == "dag",
             summary["artifact_has_evidence_fields"],
+            summary["claim_support_sets_exists"],
+            summary["claim_support_set_count"] > 0,
+            summary["support_sets_with_primary_count"] == summary["claim_support_set_count"],
+            summary["writer_trace_has_claim_support_summary"],
+            summary["citation_render_trace_exists"],
+            summary["citation_reference_count"] > 0,
+            summary["citation_refs_with_support_sets_count"] > 0,
             all(status == "success" for status in retrieval_statuses.values()),
             all(
                 provider in allowed_search_providers

@@ -45,8 +45,21 @@ from open_deep_research_app.ui_read_models.domain.models import (
     ReportVersionFullView,
     ReportVersionListView,
     ResearchControlView,
+    ResearchRunArtifactsView,
+    ResearchRunAuditView,
+    ResearchRunCitationEvidenceView,
+    ResearchRunClaimEvidenceView,
+    ResearchRunCoverageView,
     ResearchRunDetailView,
+    ResearchRunDiscoveryView,
+    ResearchRunEventsView,
+    ResearchRunEvidenceMapSummaryView,
+    ResearchRunEvidenceMapView,
     ResearchRunListView,
+    ResearchRunOverviewView,
+    ResearchRunSourceLifecycleView,
+    ResearchRunSourcesView,
+    ResearchRunTaskView,
     RunChunkListView,
     SourceChunkListView,
     SourceDetailView,
@@ -176,6 +189,297 @@ def get_research_run_detail(
 
 
 @router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/overview",
+    response_model=ResearchRunOverviewView,
+)
+def get_research_run_overview(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+) -> ResearchRunOverviewView:
+    _guard(workspace_id)
+    try:
+        return service.build_overview(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/coverage",
+    response_model=ResearchRunCoverageView,
+)
+def get_research_run_coverage(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+) -> ResearchRunCoverageView:
+    _guard(workspace_id)
+    try:
+        return service.build_coverage_view(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/tasks",
+    response_model=ResearchRunTaskView,
+)
+def get_research_run_tasks(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+) -> ResearchRunTaskView:
+    _guard(workspace_id)
+    try:
+        return service.build_task_view(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/sources",
+    response_model=ResearchRunSourcesView,
+)
+def get_research_run_sources(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> ResearchRunSourcesView:
+    _guard(workspace_id)
+    try:
+        return service.build_sources_view(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/discovery",
+    response_model=ResearchRunDiscoveryView,
+)
+def get_research_run_discovery(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> ResearchRunDiscoveryView:
+    _guard(workspace_id)
+    try:
+        return service.build_discovery_view(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/source-lifecycle",
+    response_model=ResearchRunSourceLifecycleView,
+)
+def get_research_run_source_lifecycle(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> ResearchRunSourceLifecycleView:
+    _guard(workspace_id)
+    try:
+        return service.build_source_lifecycle_view(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/evidence-map/summary",
+    response_model=ResearchRunEvidenceMapSummaryView,
+)
+def get_research_run_evidence_map_summary(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+) -> ResearchRunEvidenceMapSummaryView:
+    _guard(workspace_id)
+    try:
+        return service.build_evidence_map_summary(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/evidence-map/claims",
+    response_model=ResearchRunClaimEvidenceView,
+)
+def get_research_run_evidence_map_claims(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> ResearchRunClaimEvidenceView:
+    _guard(workspace_id)
+    try:
+        return service.build_claim_evidence_view(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/evidence-map/citations",
+    response_model=ResearchRunCitationEvidenceView,
+)
+def get_research_run_evidence_map_citations(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> ResearchRunCitationEvidenceView:
+    _guard(workspace_id)
+    try:
+        return service.build_citation_evidence_view(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/evidence-map/graph",
+)
+def get_research_run_evidence_map_graph(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    mode: str = Query("summary", pattern="^(summary|full)$"),
+):
+    _guard(workspace_id)
+    try:
+        if mode == "full":
+            return service.build_evidence_map_view(
+                workspace_id,
+                run_id,
+                include_graph=True,
+            )
+        return service.build_evidence_map_summary(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/evidence-map",
+    response_model=ResearchRunEvidenceMapView,
+)
+def get_research_run_evidence_map(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    include_graph: bool = Query(True),
+) -> ResearchRunEvidenceMapView:
+    _guard(workspace_id)
+    try:
+        return service.build_evidence_map_view(
+            workspace_id,
+            run_id,
+            include_graph=include_graph,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/audit",
+    response_model=ResearchRunAuditView,
+)
+def get_research_run_audit(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+) -> ResearchRunAuditView:
+    _guard(workspace_id)
+    try:
+        return service.build_audit_view(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/events",
+    response_model=ResearchRunEventsView,
+)
+def get_research_run_events(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> ResearchRunEventsView:
+    _guard(workspace_id)
+    try:
+        return service.build_events_view(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/artifacts",
+    response_model=ResearchRunArtifactsView,
+)
+def get_research_run_artifacts(
+    workspace_id: str,
+    run_id: str,
+    request: Request,
+    service: Annotated[ResearchRunViewService, Depends(_run_service)],
+) -> ResearchRunArtifactsView:
+    _guard(workspace_id)
+    try:
+        return service.build_artifacts_view(workspace_id, run_id)
+    except AppError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+
+@router.get(
     "/api/workspaces/{workspace_id}/ui/research-runs/{run_id}/audit-artifacts/{artifact_key}",
 )
 def get_research_run_audit_artifact(
@@ -187,7 +491,7 @@ def get_research_run_audit_artifact(
 ) -> FileResponse:
     _guard(workspace_id)
     try:
-        detail = service.build_detail(workspace_id, run_id)
+        detail = service.build_audit_view(workspace_id, run_id)
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     return _audit_file_response(artifact_key, detail.audit)
@@ -202,10 +506,17 @@ def get_research_run_chunks(
     run_id: str,
     request: Request,
     service: Annotated[ChunkInspectorService, Depends(_chunk_service)],
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
 ) -> RunChunkListView:
     _guard(workspace_id)
     try:
-        return service.list_run_chunks(workspace_id, run_id)
+        return service.list_run_chunks(
+            workspace_id,
+            run_id,
+            limit=limit,
+            offset=offset,
+        )
     except AppError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 

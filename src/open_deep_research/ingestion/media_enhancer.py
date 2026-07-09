@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import io
 import logging
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
@@ -563,11 +567,57 @@ class VlmMediaEnhancer:
             "image_path",
         ):
             value = block.metadata.get(key)
-            if value:
+            if value and VlmMediaEnhancer._is_supported_direct_image_ref(str(value)):
                 return str(value)
-        if block.image_ref:
+        if block.image_ref and VlmMediaEnhancer._is_supported_direct_image_ref(block.image_ref):
             return block.image_ref
         return None
+
+    @staticmethod
+    def _is_supported_direct_image_ref(value: str) -> bool:
+        ref = value.strip()
+        if not ref:
+            return False
+        if ref.startswith("data:image/"):
+            if ";base64," not in ref:
+                return False
+            header, encoded = ref.split(",", 1)
+            mime_type = header.split(";", 1)[0].replace("data:", "").lower()
+            if mime_type not in {"image/png", "image/jpeg", "image/jpg", "image/webp"}:
+                return False
+            try:
+                payload = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                return False
+            return VlmMediaEnhancer._is_decodable_raster_image(payload)
+        if os.path.exists(ref):
+            try:
+                with open(ref, "rb") as handle:
+                    return VlmMediaEnhancer._is_decodable_raster_image(handle.read())
+            except OSError:
+                return False
+        if ref.startswith(("http://", "https://")):
+            # Remote HTML image URLs need a fetch/cache step before VLM. Passing
+            # arbitrary URLs directly causes provider-specific 400s.
+            return False
+        try:
+            payload = base64.b64decode(ref, validate=True)
+        except (binascii.Error, ValueError):
+            return False
+        return VlmMediaEnhancer._is_decodable_raster_image(payload)
+
+    @staticmethod
+    def _is_decodable_raster_image(payload: bytes) -> bool:
+        try:
+            from PIL import Image
+        except Exception:
+            return bool(payload)
+        try:
+            with Image.open(io.BytesIO(payload)) as image:
+                image.verify()
+            return True
+        except Exception:
+            return False
 
     @staticmethod
     def _mime_type_for_ref(ref: bytes | str) -> str:
